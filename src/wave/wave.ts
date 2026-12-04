@@ -569,9 +569,10 @@ const ICON = {
 
 /** From a sound being scheduled to the player's answer to it arriving, as far as the browser knows, s. */
 function browserLatency() {
-  const input = (stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency ?? 0;
-  return (ctx?.outputLatency || ctx?.baseLatency || 0) + input;
+  return (ctx?.outputLatency || ctx?.baseLatency || 0) + inputLatency();
 }
+/** From the guitar to the recording, as far as the browser knows, s. */
+const inputLatency = () => (stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency ?? 0;
 
 /** The delay compensated for. */
 const latencyMs = () => (settings.latAuto ? browserLatency() * 1000 : (settings.latMs ?? Math.round(browserLatency() * 1000)));
@@ -1667,6 +1668,97 @@ const FIELDS: Field[] = [
   { id: "st-loudtol", get: () => String(settings.loudTolDb), set: (v) => (settings.loudTolDb = Number(v)), fmt: (v) => fmtTol(Number(v)) },
   { id: "st-attlim", get: () => String(settings.attLimMs), set: (v) => (settings.attLimMs = Number(v)), fmt: (v) => `${v} мс` },
 ];
+
+// ---------- delay calibration by tapping along to clicks ----------
+
+const CAL_CLICKS = 16, CAL_SKIP = 4, CAL_BPM = 90;
+/** The clicks of a calibration under way, audio-clock times; null when none is. */
+let cal: { clicks: number[]; offsets: number[]; timer: number } | null = null;
+
+/**
+ * Plays clicks the player taps along to: the time from a click being scheduled to the tap is how late the
+ * player hears it (the output, headphones included). With the input's delay added, that is how late a note
+ * played to a click lands in a recording.
+ */
+async function startCalibration() {
+  const c = await ensureCtx();
+  await c.resume();
+  stopCalibration();
+  const step = 60 / CAL_BPM, t0 = c.currentTime + 0.4;
+  const clicks = Array.from({ length: CAL_CLICKS }, (_, i) => t0 + i * step);
+  for (const at of clicks) {
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = 1175;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.7, at + 0.001);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
+    o.connect(g).connect(c.destination);
+    o.start(at);
+    o.stop(at + 0.06);
+  }
+  cal = { clicks, offsets: [], timer: window.setTimeout(finishCalibration, (clicks.at(-1)! - c.currentTime + step) * 1000) };
+  $("st-cal-box").hidden = false;
+  $("st-cal").textContent = "Заново";
+  $("st-cal-res").textContent = "Нажимайте вместе со щелчками…";
+  $("st-cal-tap").focus();
+}
+
+function stopCalibration() {
+  if (cal) clearTimeout(cal.timer);
+  cal = null;
+}
+
+function calTap(e: Event) {
+  if (!cal || !ctx) return;
+  // The moment of the press on the audio clock: event times are on the page clock.
+  const at = ctx.currentTime - (performance.now() - e.timeStamp) / 1000;
+  const step = 60 / CAL_BPM;
+  const i = Math.round((at - cal.clicks[0]) / step);
+  if (i < CAL_SKIP || i >= CAL_CLICKS) return;
+  const off = at - cal.clicks[i];
+  // A tap far from any click (more than 0.45 of the gap past it) is not one.
+  if (off > -0.1 && off < step * 0.45) cal.offsets[i] = off;
+  const btn = $("st-cal-tap");
+  btn.classList.add("hit");
+  setTimeout(() => btn.classList.remove("hit"), 90);
+  $("st-cal-res").textContent = `Нажатий: ${cal.offsets.filter((v) => v !== undefined).length} из ${CAL_CLICKS - CAL_SKIP}`;
+}
+
+function finishCalibration() {
+  if (!cal) return;
+  const offs = cal.offsets.filter((v) => v !== undefined);
+  cal = null;
+  const res = $("st-cal-res");
+  if (offs.length < 6) {
+    res.textContent = `Мало нажатий в такт (${offs.length}): нужно хотя бы 6. Нажмите «Заново».`;
+    return;
+  }
+  const out = median(offs)!;
+  const spread = median(offs.map((v) => Math.abs(v - out)))!;
+  const inMs = Math.round(inputLatency() * 1000);
+  const ms = Math.min(400, Math.max(0, Math.round(out * 1000) + inMs));
+  settings.latAuto = false;
+  settings.latMs = ms;
+  saveSettings();
+  fillSettings();
+  res.textContent =
+    `Щелчок слышен через ${Math.round(out * 1000)} мс, вход ${inMs} мс — компенсация ${ms} мс (разброс нажатий ±${Math.round(spread * 1000)} мс).` +
+    (spread > 0.03 ? " Нажатия неровные — повторите для точности." : "") +
+    " Действует на новые записи.";
+}
+
+$("st-cal").addEventListener("click", () => void startCalibration());
+$("st-cal-tap").addEventListener("pointerdown", calTap);
+dlg.addEventListener("keydown", (e) => {
+  if (!cal || e.key === "Escape" || e.repeat) return;
+  e.preventDefault();
+  calTap(e);
+});
+dlg.addEventListener("close", () => {
+  stopCalibration();
+  $("st-cal-box").hidden = true;
+  $("st-cal").textContent = "Калибровать нажатиями…";
+});
 
 function fillSettings() {
   for (const f of FIELDS) {
