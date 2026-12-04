@@ -165,6 +165,8 @@ export function pokeMetronome() {
 }
 
 export const toggleMetronome = () => (timer ? stopMetronome() : void start());
+export const startMetronome = start;
+export const metronomeOn = () => timer !== 0;
 
 function light() {
   const dots = $("mt-dots").children;

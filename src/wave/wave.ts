@@ -3,7 +3,8 @@ import { SampleStore } from "./store";
 import type { ChannelMode } from "./capture-worklet";
 import { PM_LIMITS_MS, checkPitches, isPalmMuted, noteOf, pmLimitFor, stringOf, type PitchCheck, type PmNote } from "./pm";
 import { AMPS, MONITOR_DEFAULTS, Monitor, type DistType, type MonitorSettings } from "./monitor";
-import { BPM_MAX, BPM_MIN, clicksToRecording, initMetronome, pokeMetronome, showMetronomeBpm, stopMetronome, toggleMetronome } from "./metronome";
+import { BPM_MAX, BPM_MIN, clicksToRecording, initMetronome, metronomeOn, pokeMetronome, showMetronomeBpm, startMetronome, stopMetronome, toggleMetronome } from "./metronome";
+import { PATTERNS, judgeRhythm, slotName, type RhythmHit } from "./rhythm";
 import { findExtra, type Extra } from "./extra";
 import { SPEC_HI, SPEC_LO, specPos } from "./spectro";
 import { feedTuner, initTuner } from "./tuner";
@@ -26,13 +27,15 @@ const CHECKS = {
   tune: "строй ноты",
   loud: "ровность громкости",
   extra: "лишние звуки",
+  rhythm: "ритм",
+  note: "нужная нота",
   lgWobble: "отклонение",
   lgStart: "начало ноты (пережим, подъезд, завышение)",
   lgDrift: "уплывание",
   lgTune: "строй ноты",
 } as const;
 type Check = keyof typeof CHECKS;
-const PM_CHECKS: Check[] = ["mute", "pitch", "attack", "double", "tune", "loud", "extra"];
+const PM_CHECKS: Check[] = ["rhythm", "note", "mute", "pitch", "attack", "double", "tune", "loud", "extra"];
 const LG_CHECKS: Check[] = ["lgWobble", "lgStart", "lgDrift", "lgTune"];
 const LG_ISSUES: Partial<Record<Check, IssueKind[]>> = {
   lgWobble: ["wobble"],
@@ -48,7 +51,11 @@ interface Settings {
   channel: ChannelMode;
   /** Headphone monitoring through the amp; also used for playback. */
   monOn: boolean;
-  exercise: "free" | "pm" | "pmopen" | "legato";
+  exercise: "free" | "pm" | "pmopen" | "pmrhythm" | "legato";
+  /** Rhythm exercise: the pattern (index into PATTERNS), how far off the grid a note may be, ms, and the note to play ("" any). */
+  rhPattern: number;
+  rhTolMs: number;
+  rhNote: string;
   /** What the timeline shows: the waveform, the spectrogram, the pitch and the loudness of the notes, in any mix (never nothing). */
   showWave: boolean;
   showPitch: boolean;
@@ -88,6 +95,9 @@ function loadSettings(): Settings {
     channel: "auto",
     monOn: true,
     exercise: "free",
+    rhPattern: 0,
+    rhTolMs: 40,
+    rhNote: "E2",
     showWave: true,
     showPitch: false,
     showLoud: false,
@@ -568,6 +578,11 @@ const latencyMs = () => (settings.latAuto ? browserLatency() * 1000 : (settings.
 
 function setRecording(on: boolean) {
   if (on === recording) return;
+  // The rhythm exercise is played to the metronome: it starts first, so the take starts on its grid.
+  if (on && rhythmEx() && !metronomeOn()) {
+    void startMetronome().then(() => metronomeOn() && setRecording(true));
+    return;
+  }
   if (on) {
     if (!ctx || !tl || !node) return;
     stopPlay();
@@ -938,6 +953,7 @@ function drawWave() {
         drawPmMarks(g, W, top + c.lane * laneH, waveH(mainH), dpr, xOf, c, ch, loudAtOf(loudOf(c.take)));
       }
     }
+    if (rhythmEx()) drawRhythm(g, W, top, H, dpr, xOf);
   } else {
     g.fillStyle = col.text;
     g.textAlign = "center";
@@ -1075,6 +1091,9 @@ function overviewRanks(W: number, spp: number): Uint8Array | null {
       };
     });
   };
+  // Eighths of the rhythm pattern that were not played.
+  if (rhythmEx() && checked("rhythm"))
+    for (const t of rhMissed) for (let px = Math.floor((t * sr) / spp), e = px + 2; px < e; px++) if (px >= 0 && px < W) ranks[px] = RANK.bad;
   for (const c of tl.clips) {
     let list = judged.get(c.take);
     if (!list) judged.set(c.take, (list = judge(c.take)));
@@ -1171,6 +1190,7 @@ function loop() {
       t.pm.update(t.dry ?? t.store);
       if (pmEx()) findExtras(t);
     }
+    if (rhythmEx()) findRhythm();
     const ft = focusTake();
     const key = ft ? `${ft.id}:${ft.pm.version}` : "";
     if (pmEx() && key !== pmKey) renderPm();
@@ -1476,6 +1496,7 @@ function setBpm(v: number) {
   settings.bpm = v;
   bpmIn.value = String(v);
   showMetronomeBpm();
+  if (settings.exercise === "pmrhythm") renderRhythmControls();
   saveSettings();
 }
 
@@ -1874,8 +1895,15 @@ const median = (a: number[]) => {
 };
 
 /** Both palm-mute exercises; "pmopen" also checks the muted note keeps the open string's pitch. */
-const pmEx = () => settings.exercise === "pm" || settings.exercise === "pmopen";
+const pmEx = () => settings.exercise === "pm" || settings.exercise === "pmopen" || settings.exercise === "pmrhythm";
 const pitchEx = () => settings.exercise === "pmopen";
+/** Palm mute to the metronome, in one of PATTERNS. */
+const rhythmEx = () => settings.exercise === "pmrhythm";
+const pattern = () => PATTERNS[settings.rhPattern] ?? PATTERNS[0];
+/** An eighth at the current tempo, s. */
+const eighth = () => 30 / settings.bpm;
+/** Notes the rhythm exercise expects: open strings of standard tuning. */
+const RH_NOTES = [["E2", "6-я"], ["A2", "5-я"], ["D3", "4-я"], ["G3", "3-я"], ["B3", "2-я"], ["E4", "1-я"]] as const;
 const pitchChecks = (notes: PmNote[]) => (pitchEx() ? checkPitches(notes, pmLimits()) : new Map<PmNote, PitchCheck>());
 
 type PmState = "wait" | "pm" | "open" | "nopitch" | "offpitch";
@@ -1891,7 +1919,41 @@ interface PmVerdict {
   uneven: number | null;
   /** A sound the same notes elsewhere do not have. */
   extra: Extra | null;
+  /** Off the rhythm: early, late, or a note where the pattern has none. */
+  rhythm: RhythmHit | null;
+  /** The note played instead of the one asked for. */
+  wrongNote: string | null;
 }
+
+const rhythmOf = new WeakMap<PmNote, RhythmHit>();
+/** Eighths of the pattern no note was played on, timeline s. */
+let rhMissed: number[] = [];
+let rhKey = "";
+/** Judges the rhythm of all notes on the timeline, one performance across the clips, when something changed. */
+function findRhythm() {
+  if (!tl) return;
+  const step = eighth();
+  const clips = tl.clips.map((c) => {
+    const ns = c.take.pm.notes;
+    return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}`;
+  });
+  const key = `${clips}|${step}|${pattern()}|${settings.rhTolMs}|${recording ? Math.floor(head() / step) : ""}`;
+  if (key === rhKey) return;
+  rhKey = key;
+  const starts: { t: number; n: PmNote }[] = [];
+  for (const c of tl.clips)
+    for (const n of c.take.pm.notes)
+      if (n.start >= c.from && n.start < c.to) starts.push({ t: (c.pos + (n.soundAt ?? n.start) - c.from) / sr, n });
+  starts.sort((a, b) => a.t - b.t);
+  // While recording, an eighth is missed once it has passed; afterwards, none after the last note.
+  const until = recording ? head() : (starts.at(-1)?.t ?? 0) + step / 2;
+  const { hits, missed } = judgeRhythm(starts.map((s) => s.t), step, pattern(), settings.rhTolMs / 1000, until);
+  starts.forEach((s, i) => rhythmOf.set(s.n, hits[i]));
+  rhMissed = missed.map((k) => k * step);
+  for (const t of tl.takes) t.pm.version++;
+}
+const fmtMs = (v: number) => `${v < 0 ? "−" : "+"}${Math.round(Math.abs(v) * 1000)} мс`;
+const rhythmShort = (r: RhythmHit) => (r.kind === "extra" ? "лишняя" : r.kind === "early" ? `рано ${fmtMs(r.offset)}` : `поздно ${fmtMs(r.offset)}`);
 
 const extraOf = new WeakMap<PmNote, Extra>();
 const extraKeys = new WeakMap<Take, string>();
@@ -1932,7 +1994,11 @@ function judgePm(n: PmNote, checks: Map<PmNote, PitchCheck>, loudAt: LoudAt): Pm
   const detune = checked("tune") && cents !== null && Math.abs(cents) > TUNE_TOL ? cents : null;
   const uneven = unevenBy(loudAt.get(n.start / sr));
   const extra = (checked("extra") && extraOf.get(n)) || null;
-  const v = (state: PmState): PmVerdict => ({ state, pitch, slowAttack, double, detune, uneven, extra });
+  const rh = rhythmEx() && checked("rhythm") ? rhythmOf.get(n) : undefined;
+  const rhythm = rh && rh.kind !== "ok" ? rh : null;
+  const played = n.f0 === null ? null : noteOf(n.f0).name;
+  const wrongNote = rhythmEx() && checked("note") && settings.rhNote && played && played !== settings.rhNote ? played : null;
+  const v = (state: PmState): PmVerdict => ({ state, pitch, slowAttack, double, detune, uneven, extra, rhythm, wrongNote });
   if (muted === null) return v("wait");
   if (!muted && checked("mute")) return v("open");
   // The pitch is measured 15–60 ms after the attack; until then the note is still pending.
@@ -1944,6 +2010,13 @@ function judgePm(n: PmNote, checks: Map<PmNote, PitchCheck>, loudAt: LoudAt): Pm
 
 const attackIssues = (n: PmNote, v: PmVerdict) => {
   const out: string[] = [];
+  if (v.rhythm)
+    out.push(
+      v.rhythm.kind === "extra"
+        ? `Лишняя нота на «${slotName(v.rhythm.slot)}»: по рисунку здесь пауза или звучит предыдущая нота.`
+        : `Нота на «${slotName(v.rhythm.slot)}» ${v.rhythm.kind === "early" ? "раньше" : "позже"} метронома на ${Math.round(Math.abs(v.rhythm.offset) * 1000)} мс (допуск ${settings.rhTolMs} мс): ${v.rhythm.kind === "early" ? "не спешите, ждите щелчка" : "не опаздывайте, бейте вместе со щелчком"}.`,
+    );
+  if (v.wrongNote) out.push(`Сыграна ${v.wrongNote}, а нужна ${settings.rhNote}: бейте по ${RH_NOTES.find(([k]) => k === settings.rhNote)?.[1]} струне.`);
   if (v.double) out.push(`Двойная атака: медиатор ударил по струне дважды с разницей ${Math.round(n.doubleGap! * 1000)} мс. Бейте одним уверенным движением, не цепляйте струну.`);
   if (v.slowAttack) out.push(`Атака ${fmtAtt(n.attack)} — дольше ${settings.attLimMs} мс: медиатор задерживается на струне. Меньше погружайте медиатор и не дожимайте струну перед ударом.`);
   if (v.uneven !== null)
@@ -1956,7 +2029,7 @@ const attackIssues = (n: PmNote, v: PmVerdict) => {
 };
 const cleanAttack = (v: PmVerdict) => !v.double && !v.slowAttack;
 /** No problem of any kind besides the mute itself. */
-const clean = (v: PmVerdict) => cleanAttack(v) && v.detune === null && v.uneven === null && v.extra === null;
+const clean = (v: PmVerdict) => cleanAttack(v) && v.detune === null && v.uneven === null && v.extra === null && !v.rhythm && !v.wrongNote;
 
 const STATE_TITLE: Record<PmState, string> = {
   wait: "Измеряю…",
@@ -2050,6 +2123,8 @@ function drawPmMarks(
       g.globalAlpha = 1;
       label += " лишний звук";
     }
+    if (v.rhythm) label += ` ${rhythmShort(v.rhythm)}`;
+    if (v.wrongNote) label += ` ≠${settings.rhNote}`;
     if (v.double) label += " ×2";
     if (v.uneven !== null) label += ` ${fmtDiff(v.uneven)} дБ`;
     if (n.attack !== null) label += ` ат.${Math.round(n.attack * 1000)}${v.slowAttack ? "!" : ""}`;
@@ -2062,6 +2137,45 @@ function drawPmMarks(
     }
   }
   g.restore();
+  g.textBaseline = "middle";
+}
+
+/** Where the pattern wants notes (ticks under the ruler, with the count) and the ones missed. */
+function drawRhythm(g: CanvasRenderingContext2D, W: number, top: number, H: number, dpr: number, xOf: (t: number) => number) {
+  const step = eighth();
+  const px = (step / viewSpan) * W;
+  if (px < 4 * dpr) return;
+  const p = pattern();
+  g.font = `600 ${10 * dpr}px "IBM Plex Mono", ui-monospace, monospace`;
+  g.textBaseline = "top";
+  for (let k = Math.ceil(viewStart / step); k * step <= viewStart + viewSpan; k++) {
+    const x = Math.round(xOf(k * step));
+    const c = p[((k % 4) + 4) % 4];
+    g.fillStyle = c === "x" ? col.play : col.axis;
+    if (c === "x") {
+      g.beginPath();
+      g.moveTo(x - 4 * dpr, top);
+      g.lineTo(x + 4 * dpr, top);
+      g.lineTo(x, top + 7 * dpr);
+      g.fill();
+    } else if (c === "-") g.fillRect(x - 4 * dpr, top + 1 * dpr, 8 * dpr, 2 * dpr);
+    if (px > 26 * dpr) g.fillText(slotName(k).replace(" ", ""), x + 6 * dpr, top + 1 * dpr);
+  }
+  if (!checked("rhythm")) return;
+  g.strokeStyle = col.clip;
+  g.fillStyle = col.clip;
+  g.lineWidth = 2 * dpr;
+  g.setLineDash([4 * dpr, 4 * dpr]);
+  for (const t of rhMissed) {
+    const x = Math.round(xOf(t));
+    if (x < -40 * dpr || x > W) continue;
+    g.beginPath();
+    g.moveTo(x, top + 8 * dpr);
+    g.lineTo(x, H);
+    g.stroke();
+    g.fillText("пропуск", x + 4 * dpr, top + 12 * dpr);
+  }
+  g.setLineDash([]);
   g.textBaseline = "middle";
 }
 
@@ -2085,12 +2199,14 @@ function renderPm() {
   box.dataset.state = !v || v.state === "wait" ? "none" : allGood ? "pm" : v.state === "open" ? "open" : "warn";
   $("pm-badge").textContent = !v ? "—" : v.state === "wait" ? "…" : allGood ? (checked("mute") ? "PM" : "✓") : v.state === "open" ? "✕" : "!";
   let title = !v
-    ? recording ? "Сыграйте ноту" : `Нажмите ● и сыграйте ${pitchEx() ? "открытую струну" : "ноту"}`
+    ? rhythmEx()
+      ? recording ? "Играйте рисунок под щелчки" : "Нажмите ● и играйте рисунок под метроном"
+      : recording ? "Сыграйте ноту" : `Нажмите ● и сыграйте ${pitchEx() ? "открытую струну" : "ноту"}`
     : checked("mute")
       ? v.state === "pm" && (!pitchEx() || !checked("pitch")) ? "Palm mute" : STATE_TITLE[v.state]
       : NEUTRAL[v.state];
   if (v && v.state !== "wait") {
-    const extra = [v.double ? "двойная атака" : "", v.slowAttack ? "долгая атака" : "", v.detune !== null ? "нота не строит" : "", v.uneven !== null ? (v.uneven > 0 ? "громче соседних" : "тише соседних") : "", v.extra ? "лишний звук" : ""].filter(Boolean);
+    const extra = [v.rhythm ? rhythmShort(v.rhythm) : "", v.wrongNote ? `не та нота` : "", v.double ? "двойная атака" : "", v.slowAttack ? "долгая атака" : "", v.detune !== null ? "нота не строит" : "", v.uneven !== null ? (v.uneven > 0 ? "громче соседних" : "тише соседних") : "", v.extra ? "лишний звук" : ""].filter(Boolean);
     if (extra.length) title += ` · ${extra.join(", ")}`;
   }
   $("pm-v-title").textContent = title;
@@ -2125,6 +2241,20 @@ function renderPm() {
     ? `${Math.round((attRated.filter(([, j]) => cleanAttack(j)).length / attRated.length) * 100)}%`
     : "—";
   $("pm-extras").textContent = String(rated.filter(([, j]) => j.extra).length);
+  if (rhythmEx()) {
+    const rh = notes.flatMap((n) => rhythmOf.get(n) ?? []);
+    const onSlot = rh.filter((r) => r.kind !== "extra");
+    $("rh-ok").textContent = rh.length ? `${Math.round((rh.filter((r) => r.kind === "ok").length / rh.length) * 100)}%` : "—";
+    $("rh-ok-tol").textContent = `±${settings.rhTolMs} мс от щелчка`;
+    const sh = median(onSlot.map((r) => r.offset));
+    $("rh-shift").textContent = sh === null ? "—" : fmtMs(sh);
+    $("rh-missed").textContent = String(rhMissed.length);
+    $("rh-extra").textContent = String(rh.length - onSlot.length);
+    const pitched = notes.filter((n) => n.f0 !== null);
+    $("rh-note-ok").textContent = pitched.length && settings.rhNote
+      ? `${Math.round((pitched.filter((n) => noteOf(n.f0!).name === settings.rhNote).length / pitched.length) * 100)}%`
+      : "—";
+  }
   $("pm-doubles").textContent = String(rated.filter(([, j]) => j.double).length);
 
   const list = $("pm-list");
@@ -2148,6 +2278,8 @@ function renderPm() {
           (j.uneven !== null ? `<span class="pm-bad">${j.uneven > 0 ? "громче" : "тише"} соседних</span>` : "") +
           (loudAt.has(n.start / sr) ? `<span>громкость ${fmtLoud(loudAt.get(n.start / sr)!)}</span>` : "") +
           (j.extra ? `<span class="pm-bad">лишний звук, +${Math.round(j.extra.at * 1000)} мс</span>` : "") +
+          (j.rhythm ? `<span class="pm-bad">${j.rhythm.kind === "extra" ? "лишняя нота" : rhythmShort(j.rhythm)}, «${slotName(j.rhythm.slot)}»</span>` : "") +
+          (j.wrongNote ? `<span class="pm-bad">${j.wrongNote} вместо ${settings.rhNote}</span>` : "") +
           (j.double ? `<span class="pm-bad">двойная атака, ${Math.round(n.doubleGap! * 1000)} мс</span>` : "") +
           (j.detune !== null && j.state !== "wait" ? `<span class="pm-bad">не строит, ${fmtCents(j.detune)}</span>` : "");
         b.disabled = !clip;
@@ -2174,17 +2306,27 @@ function applyExercise() {
   tile("pm-doubles", checked("double"));
   tile("pm-even", checked("loud"));
   tile("pm-extras", checked("extra"));
+  tile("rh-ok", rhythmEx() && checked("rhythm"));
+  tile("rh-shift", rhythmEx() && checked("rhythm"));
+  tile("rh-missed", rhythmEx() && checked("rhythm"));
+  tile("rh-extra", rhythmEx() && checked("rhythm"));
+  tile("rh-note-ok", rhythmEx() && checked("note") && !!settings.rhNote);
+  $("rh-controls").hidden = !rhythmEx();
+  renderRhythmControls();
+  rhKey = "";
   for (const el of document.querySelectorAll<HTMLElement>("[data-check]")) {
     const c = el.dataset.check as Check;
     el.querySelector("input")!.checked = checked(c);
-    el.hidden = c === "pitch" && !pitchEx();
+    el.hidden = (c === "pitch" && !pitchEx()) || ((c === "rhythm" || c === "note") && !rhythmEx());
   }
   for (const el of document.querySelectorAll<HTMLElement>("[data-for-check]")) el.hidden = !checked(el.dataset.forCheck as Check);
   $("pm-t-name").textContent = checked("mute") ? "Затухание PM" : "Затухание";
-  $("pm-title").textContent = pitchEx() ? "Упражнение: palm mute открытых струн" : "Упражнение: palm mute";
-  $("pm-sub").textContent = pitchEx()
-    ? "открытые струны с ребром ладони у подставки: нота глухая, но той же высоты, что и без приглушения"
-    : "ребро ладони на струнах у подставки, нота короткая и глухая";
+  $("pm-title").textContent = rhythmEx() ? "Упражнение: ритм palm mute" : pitchEx() ? "Упражнение: palm mute открытых струн" : "Упражнение: palm mute";
+  $("pm-sub").textContent = rhythmEx()
+    ? "ритмический рисунок под метроном, каждая нота — palm mute"
+    : pitchEx()
+      ? "открытые струны с ребром ладони у подставки: нота глухая, но той же высоты, что и без приглушения"
+      : "ребро ладони на струнах у подставки, нота короткая и глухая";
   for (const el of document.querySelectorAll<HTMLElement>("[data-ex]"))
     el.setAttribute("aria-checked", String(el.dataset.ex === settings.exercise));
   $("pm-card").hidden = !isPm;
@@ -2768,6 +2910,7 @@ function setExercise(ex: Settings["exercise"]) {
   if (lgEx()) settings.showPitch = true;
   if (pmEx()) settings.showWave = true;
   if (pmEx()) pmTone();
+  if (rhythmEx() && !metronomeOn()) void startMetronome();
   renderViewMenu();
   saveSettings();
   applyExercise();
@@ -2825,5 +2968,57 @@ for (const [id, list] of [["pm-checks", PM_CHECKS], ["wl-checks", LG_CHECKS]] as
       return label;
     }),
   );
+/** Pattern buttons, as on paper: a dot for a note, a line for one held on, a slash for a rest; counted below. */
+$("rh-patterns").append(
+  ...PATTERNS.map((p, i) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "rh-pat";
+    b.setAttribute("role", "radio");
+    b.dataset.pat = String(i);
+    const num = document.createElement("b");
+    num.textContent = String(i + 1);
+    const cells = [...p].map((c) => {
+      const el = document.createElement("i");
+      el.className = c === "x" ? "x" : c === "-" ? "h" : "r";
+      return el;
+    });
+    const counts = ["1", "и", "2", "и"].map((c) => {
+      const el = document.createElement("small");
+      el.textContent = c;
+      return el;
+    });
+    b.append(num, ...cells, ...counts);
+    b.setAttribute("aria-label", `Рисунок ${i + 1}: ${[...p].map((c, k) => `${["1", "и", "2", "и"][k]} ${c === "x" ? "нота" : c === "-" ? "тянется" : "пауза"}`).join(", ")}`);
+    b.addEventListener("click", () => {
+      settings.rhPattern = i;
+      saveSettings();
+      applyExercise();
+    });
+    return b;
+  }),
+);
+$<HTMLSelectElement>("rh-note").append(
+  new Option("любая", ""),
+  ...RH_NOTES.map(([n, s]) => new Option(`${n} — ${s} открытая`, n)),
+);
+$<HTMLSelectElement>("rh-note").addEventListener("change", (e) => {
+  settings.rhNote = (e.target as HTMLSelectElement).value;
+  saveSettings();
+  applyExercise();
+});
+$<HTMLInputElement>("rh-tol").addEventListener("input", (e) => {
+  settings.rhTolMs = Number((e.target as HTMLInputElement).value);
+  saveSettings();
+  applyExercise();
+});
+function renderRhythmControls() {
+  for (const b of document.querySelectorAll<HTMLElement>(".rh-pat")) b.setAttribute("aria-checked", String(Number(b.dataset.pat) === settings.rhPattern));
+  $<HTMLSelectElement>("rh-note").value = settings.rhNote;
+  $<HTMLInputElement>("rh-tol").value = String(settings.rhTolMs);
+  $("rh-tol-v").textContent = `±${settings.rhTolMs} мс`;
+  $("rh-bpm").textContent = `${settings.bpm} BPM`;
+}
+
 if (pmEx()) pmTone();
 applyExercise();

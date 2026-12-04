@@ -269,6 +269,7 @@
             <button role="menuitemradio" data-ex="free" aria-checked="true">Свободная запись</button>
             <button role="menuitemradio" data-ex="pm" aria-checked="false">Palm mute</button>
             <button role="menuitemradio" data-ex="pmopen" aria-checked="false">Palm mute открытых струн</button>
+            <button role="menuitemradio" data-ex="pmrhythm" aria-checked="false">Ритм palm mute</button>
             <button role="menuitemradio" data-ex="legato" aria-checked="false">Легато</button>
           </div>
         </div>
@@ -474,6 +475,11 @@
             </div>
             <div class="wv-stats pm-stats">
               <div><span>Нот</span><b id="pm-count" class="mono">0</b></div>
+              <div><span>В ритм</span><b id="rh-ok" class="mono">—</b><small id="rh-ok-tol"></small></div>
+              <div><span>Сдвиг от щелчка</span><b id="rh-shift" class="mono">—</b><small>медиана: − раньше, + позже</small></div>
+              <div><span>Пропусков</span><b id="rh-missed" class="mono">0</b></div>
+              <div><span>Лишних нот</span><b id="rh-extra" class="mono">0</b></div>
+              <div><span>Нужная нота</span><b id="rh-note-ok" class="mono">—</b></div>
               <div><span>С palm mute</span><b id="pm-share" class="mono">—</b></div>
               <div><span>Нота как у открытой</span><b id="pm-pitch" class="mono">—</b><small>из приглушённых, ±10 ц</small></div>
               <div><span id="pm-t-name">Затухание PM</span><b id="pm-t-pm" class="mono">—</b><small>до −20 дБ, медиана</small></div>
@@ -487,6 +493,23 @@
             </div>
           </div>
           <div class="checks" role="group" aria-label="Что оценивать"><b>Оценивать:</b><div id="pm-checks" class="checks-list"></div></div>
+          <div id="rh-controls" class="rh-controls" hidden>
+            <div class="field">
+              <span>Ритмический рисунок · две доли восьмыми, повторяется</span>
+              <div id="rh-patterns" class="rh-patterns" role="radiogroup" aria-label="Ритмический рисунок"></div>
+            </div>
+            <div class="rh-row">
+              <label class="field">
+                <span>Нота</span>
+                <select id="rh-note"></select>
+              </label>
+              <label class="field pm-lim" data-for-check="rhythm">
+                <span>От щелчка не дальше <b id="rh-tol-v" class="mono"></b></span>
+                <input id="rh-tol" type="range" min="10" max="100" step="5" />
+              </label>
+              <p class="note rh-tempo">Темп <b id="rh-bpm" class="mono"></b> — в метрономе (<kbd>M</kbd>) или поле BPM над лентой. Запись под рисунок начинается с метрономом.</p>
+            </div>
+          </div>
           <div class="pm-limits">
             <div class="field" data-for-check="mute">
               <span>Palm mute, если нота теряет 20 дБ не дольше, чем за, мс (по струнам)</span>
