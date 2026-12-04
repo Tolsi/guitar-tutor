@@ -471,18 +471,6 @@ kbd {
 .pm-note span.pm-bad { color: var(--bad); }
 .lat-cal { display: grid; gap: 8px; }
 .lat-cal-box { display: grid; gap: 8px; }
-.lat-tap {
-  min-height: 90px;
-  font: 600 1rem var(--font-body);
-  color: var(--ink);
-  background: var(--surface);
-  border: 2px dashed var(--line);
-  border-radius: var(--r);
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.lat-tap small { font-weight: 400; color: var(--muted); }
-.lat-tap.hit { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, var(--surface)); }
 .rh-controls { display: grid; gap: 12px; }
 .rh-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 32px; }
 .rh-row .rh-tempo { margin: 0; flex: 1 1 16rem; }

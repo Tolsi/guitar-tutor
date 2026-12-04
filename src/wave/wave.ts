@@ -320,6 +320,7 @@ function setInGain(db: number) {
  * guitar beside it is what the exercise analysis listens to (distortion flattens attacks and pitch).
  */
 function onTapBlock(wet: Float32Array, dry: Float32Array, t: number) {
+  if (cal) cal.blocks.push({ t, x: dry.slice() });
   if (!recording || !rec) return;
   const skip = Math.round((rec.keepFrom - t) * sr);
   if (skip >= wet.length) return;
@@ -1669,26 +1670,35 @@ const FIELDS: Field[] = [
   { id: "st-attlim", get: () => String(settings.attLimMs), set: (v) => (settings.attLimMs = Number(v)), fmt: (v) => `${v} мс` },
 ];
 
-// ---------- delay calibration by tapping along to clicks ----------
+// ---------- delay calibration by playing along to clicks ----------
 
 const CAL_CLICKS = 16, CAL_SKIP = 4, CAL_BPM = 90;
-/** The clicks of a calibration under way, audio-clock times; null when none is. */
-let cal: { clicks: number[]; offsets: number[]; timer: number } | null = null;
+/** A calibration under way: its clicks (audio-clock times) and the guitar heard meanwhile. */
+let cal: { clicks: number[]; blocks: { t: number; x: Float32Array }[]; timer: number; tick: number; metro: boolean } | null = null;
 
 /**
- * Plays clicks the player taps along to: the time from a click being scheduled to the tap is how late the
- * player hears it (the output, headphones included). With the input's delay added, that is how late a note
- * played to a click lands in a recording.
+ * Plays clicks the player plays muted notes along to. Each note's start in the input, on the same clock the
+ * recordings are kept by, against its click is the whole delay: headphones, sound card, input and the way the
+ * player meets a click with the pick. That is what a recording made to the metronome is shifted by.
  */
 async function startCalibration() {
-  const c = await ensureCtx();
-  await c.resume();
   stopCalibration();
-  const step = 60 / CAL_BPM, t0 = c.currentTime + 0.4;
+  const res = $("st-cal-res");
+  $("st-cal-box").hidden = false;
+  if (!node || !ctx) {
+    res.textContent = "Сначала включите аудиовход: калибровка слушает гитару.";
+    return;
+  }
+  const c = ctx;
+  await c.resume();
+  // The metronome would click off the calibration's beat.
+  const metro = metronomeOn();
+  stopMetronome();
+  const step = 60 / CAL_BPM, t0 = c.currentTime + 0.5;
   const clicks = Array.from({ length: CAL_CLICKS }, (_, i) => t0 + i * step);
-  for (const at of clicks) {
+  for (const [i, at] of clicks.entries()) {
     const o = c.createOscillator(), g = c.createGain();
-    o.frequency.value = 1175;
+    o.frequency.value = i % 4 ? 1175 : 1760;
     g.gain.setValueAtTime(0, at);
     g.gain.linearRampToValueAtTime(0.7, at + 0.001);
     g.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
@@ -1696,68 +1706,88 @@ async function startCalibration() {
     o.start(at);
     o.stop(at + 0.06);
   }
-  cal = { clicks, offsets: [], timer: window.setTimeout(finishCalibration, (clicks.at(-1)! - c.currentTime + step) * 1000) };
-  $("st-cal-box").hidden = false;
+  cal = {
+    clicks,
+    blocks: [],
+    metro,
+    timer: window.setTimeout(finishCalibration, (clicks.at(-1)! - c.currentTime + step) * 1000),
+    tick: window.setInterval(() => {
+      const k = cal ? cal.clicks.filter((t) => t <= c.currentTime).length : 0;
+      res.textContent = k <= CAL_SKIP ? `Разгон: щелчок ${k} из ${CAL_SKIP}, играйте вместе с ними…` : `Щелчок ${k} из ${CAL_CLICKS}…`;
+    }, 100),
+  };
   $("st-cal").textContent = "Заново";
-  $("st-cal-res").textContent = "Нажимайте вместе со щелчками…";
-  $("st-cal-tap").focus();
 }
 
 function stopCalibration() {
-  if (cal) clearTimeout(cal.timer);
+  if (!cal) return;
+  clearTimeout(cal.timer);
+  clearInterval(cal.tick);
+  if (cal.metro) void startMetronome();
   cal = null;
 }
 
-function calTap(e: Event) {
-  if (!cal || !ctx) return;
-  // The moment of the press on the audio clock: event times are on the page clock.
-  const at = ctx.currentTime - (performance.now() - e.timeStamp) / 1000;
+/** Where each note starts: the level first reaching half its peak, near each click. */
+function calOffsets(clicks: number[], blocks: { t: number; x: Float32Array }[]) {
+  if (!blocks.length) return [];
+  const C = Math.max(1, Math.round(sr / 1000));
+  // A 1 ms envelope with its time on the audio clock; blocks are assumed back to back.
+  const env: number[] = [], envT: number[] = [];
+  for (const { t, x } of blocks)
+    for (let i = 0; i < x.length; i += C) {
+      let m = 0;
+      for (let j = i; j < Math.min(x.length, i + C); j++) m = Math.max(m, Math.abs(x[j]));
+      env.push(m);
+      envT.push(t + i / sr);
+    }
+  const noise = [...env].sort((a, b) => a - b)[Math.floor(env.length * 0.2)] ?? 0;
   const step = 60 / CAL_BPM;
-  const i = Math.round((at - cal.clicks[0]) / step);
-  if (i < CAL_SKIP || i >= CAL_CLICKS) return;
-  const off = at - cal.clicks[i];
-  // A tap far from any click (more than 0.45 of the gap past it) is not one.
-  if (off > -0.1 && off < step * 0.45) cal.offsets[i] = off;
-  const btn = $("st-cal-tap");
-  btn.classList.add("hit");
-  setTimeout(() => btn.classList.remove("hit"), 90);
-  $("st-cal-res").textContent = `Нажатий: ${cal.offsets.filter((v) => v !== undefined).length} из ${CAL_CLICKS - CAL_SKIP}`;
+  const out: number[] = [];
+  for (const click of clicks.slice(CAL_SKIP)) {
+    let peak = -1, pk = -1;
+    for (let k = 0; k < env.length; k++) {
+      if (envT[k] < click - 0.3 * step || envT[k] > click + 0.6 * step) continue;
+      if (env[k] > peak) (peak = env[k]), (pk = k);
+    }
+    // A note at least 20 dB over the background.
+    if (pk < 0 || peak < 0.003 || peak < noise * 10) continue;
+    let k = pk;
+    while (k > 0 && env[k - 1] >= peak * 0.5 && envT[k - 1] >= click - 0.3 * step) k--;
+    out.push(envT[k] - click);
+  }
+  return out;
 }
 
 function finishCalibration() {
   if (!cal) return;
-  const offs = cal.offsets.filter((v) => v !== undefined);
-  cal = null;
+  const offs = calOffsets(cal.clicks, cal.blocks);
+  stopCalibration();
   const res = $("st-cal-res");
   if (offs.length < 6) {
-    res.textContent = `Мало нажатий в такт (${offs.length}): нужно хотя бы 6. Нажмите «Заново».`;
+    res.textContent = `Услышано нот под щелчки: ${offs.length} из ${CAL_CLICKS - CAL_SKIP}, нужно хотя бы 6. Проверьте, что вход включён и гитара слышна, и нажмите «Заново».`;
     return;
   }
-  const out = median(offs)!;
-  const spread = median(offs.map((v) => Math.abs(v - out)))!;
-  const inMs = Math.round(inputLatency() * 1000);
-  const ms = Math.min(400, Math.max(0, Math.round(out * 1000) + inMs));
+  const d = median(offs)!;
+  const spread = median(offs.map((v) => Math.abs(v - d)))!;
+  const ms = Math.min(400, Math.max(0, Math.round(d * 1000)));
   settings.latAuto = false;
   settings.latMs = ms;
   saveSettings();
   fillSettings();
   res.textContent =
-    `Щелчок слышен через ${Math.round(out * 1000)} мс, вход ${inMs} мс — компенсация ${ms} мс (разброс нажатий ±${Math.round(spread * 1000)} мс).` +
-    (spread > 0.03 ? " Нажатия неровные — повторите для точности." : "") +
+    (d < 0
+      ? `Ноты в среднем на ${Math.round(-d * 1000)} мс раньше щелчка: задержки нет, вы играете с опережением. Компенсация 0 мс.`
+      : `Ноты приходят через ${Math.round(d * 1000)} мс после щелчка — компенсация ${ms} мс.`) +
+    ` Нот: ${offs.length}, разброс ±${Math.round(spread * 1000)} мс.` +
+    (spread > 0.03 ? " Игра неровная — повторите для точности." : "") +
     " Действует на новые записи.";
 }
 
 $("st-cal").addEventListener("click", () => void startCalibration());
-$("st-cal-tap").addEventListener("pointerdown", calTap);
-dlg.addEventListener("keydown", (e) => {
-  if (!cal || e.key === "Escape" || e.repeat) return;
-  e.preventDefault();
-  calTap(e);
-});
 dlg.addEventListener("close", () => {
   stopCalibration();
   $("st-cal-box").hidden = true;
-  $("st-cal").textContent = "Калибровать нажатиями…";
+  $("st-cal").textContent = "Калибровать игрой на гитаре…";
 });
 
 function fillSettings() {
