@@ -382,6 +382,17 @@ async function ensureCtx() {
   return c;
 }
 
+/**
+ * One tab at a time holds the input: two would both send the guitar to the headphones, doubled and out of
+ * step. A tab that switches its input on tells the others, which switch theirs off.
+ */
+const inputBus = "BroadcastChannel" in window ? new BroadcastChannel("guitar-tutor-input") : null;
+inputBus?.addEventListener("message", (e) => {
+  if (e.data !== "input-on" || !source) return;
+  closeInput();
+  $("wv-status").textContent = "Вход выключен: его включили в другой вкладке приложения.";
+});
+
 /** Browsers start sound only after the person has acted on the page: resume at the first click or key. */
 function resumeOnGesture(c: AudioContext) {
   const strip = () => {
@@ -453,6 +464,7 @@ async function openInput() {
     }
 
     inputSince = performance.now();
+    inputBus?.postMessage("input-on");
     const track = stream.getAudioTracks()[0];
     status.textContent = `Вход: ${track.label || "микрофон"}, ${sr / 1000} кГц` + (c.state === "running" ? "" : " — звук и запись пойдут после первого клика или нажатия клавиши на странице");
     start.textContent = "Выключить вход";
