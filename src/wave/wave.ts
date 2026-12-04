@@ -591,11 +591,6 @@ function countIn(at: number, startPos: number) {
 
 function setRecording(on: boolean) {
   if (on === recording) return;
-  // The rhythm exercise is played to the metronome: it starts first, so the take starts on its grid.
-  if (on && rhythmEx() && !metronomeOn()) {
-    void startMetronome().then(() => metronomeOn() && setRecording(true));
-    return;
-  }
   if (on) {
     if (!ctx || !tl || !node) return;
     stopPlay();
@@ -1970,7 +1965,15 @@ function findRhythm() {
   rhMissed = missed.map((k) => k * step);
   for (const t of tl.takes) t.pm.version++;
 }
-const fmtMs = (v: number) => `${v < 0 ? "−" : "+"}${Math.round(Math.abs(v) * 1000)} мс`;
+/** The note against its eighth, for the list: on time in plain text, off it in red. */
+const rhythmSpan = (r: RhythmHit) =>
+  r.kind === "extra"
+    ? `<span class="pm-bad">лишняя нота, «${slotName(r.slot)}»</span>`
+    : `<span${r.kind === "ok" ? "" : ` class="pm-bad"`}>«${slotName(r.slot)}» ${fmtMs(r.offset)}${r.kind === "ok" ? " — в ритм" : r.kind === "early" ? " — рано" : " — поздно"}</span>`;
+const fmtMs = (v: number) => {
+  const ms = Math.round(Math.abs(v) * 1000);
+  return `${ms === 0 ? "±" : v < 0 ? "−" : "+"}${ms} мс`;
+};
 const rhythmShort = (r: RhythmHit) => (r.kind === "extra" ? "лишняя" : r.kind === "early" ? `рано ${fmtMs(r.offset)}` : `поздно ${fmtMs(r.offset)}`);
 
 const extraOf = new WeakMap<PmNote, Extra>();
@@ -2141,7 +2144,9 @@ function drawPmMarks(
       g.globalAlpha = 1;
       label += " лишний звук";
     }
-    if (v.rhythm) label += ` ${rhythmShort(v.rhythm)}`;
+    const rh = rhythmEx() && checked("rhythm") ? rhythmOf.get(n) : undefined;
+    // In the rhythm exercise the timing comes first: the rest of a label is cut off between close notes.
+    if (rh) label = `${rh.kind === "extra" ? "лишняя" : fmtMs(rh.offset)} ${label}`;
     if (v.wrongNote) label += ` ≠${settings.rhNote}`;
     if (v.double) label += " ×2";
     if (v.uneven !== null) label += ` ${fmtDiff(v.uneven)} дБ`;
@@ -2236,6 +2241,8 @@ function renderPm() {
     const l = louds.at(-1);
     if (l && l.start === last.start / sr) parts.push(`громкость ${fmtLoud(l)}`);
     if (last.rate !== null) parts.push(`${Math.round(last.rate)} дБ/с`);
+    const rh = rhythmEx() && checked("rhythm") ? rhythmOf.get(last) : undefined;
+    if (rh) parts.push(rh.kind === "extra" ? "лишняя нота" : `от щелчка ${fmtMs(rh.offset)}`);
     parts.push(`атака ${fmtAtt(last.attack)}`);
     if (last.bright !== null) parts.push(`глухость ${Math.round((1 - last.bright) * 100)}%`);
   }
@@ -2296,7 +2303,7 @@ function renderPm() {
           (j.uneven !== null ? `<span class="pm-bad">${j.uneven > 0 ? "громче" : "тише"} соседних</span>` : "") +
           (loudAt.has(n.start / sr) ? `<span>громкость ${fmtLoud(loudAt.get(n.start / sr)!)}</span>` : "") +
           (j.extra ? `<span class="pm-bad">лишний звук, +${Math.round(j.extra.at * 1000)} мс</span>` : "") +
-          (j.rhythm ? `<span class="pm-bad">${j.rhythm.kind === "extra" ? "лишняя нота" : rhythmShort(j.rhythm)}, «${slotName(j.rhythm.slot)}»</span>` : "") +
+          (rhythmEx() && checked("rhythm") && rhythmOf.has(n) ? rhythmSpan(rhythmOf.get(n)!) : "") +
           (j.wrongNote ? `<span class="pm-bad">${j.wrongNote} вместо ${settings.rhNote}</span>` : "") +
           (j.double ? `<span class="pm-bad">двойная атака, ${Math.round(n.doubleGap! * 1000)} мс</span>` : "") +
           (j.detune !== null && j.state !== "wait" ? `<span class="pm-bad">не строит, ${fmtCents(j.detune)}</span>` : "");
