@@ -2993,36 +2993,15 @@ for (const [id, list] of [["pm-checks", PM_CHECKS], ["wl-checks", LG_CHECKS]] as
       return label;
     }),
   );
-/** Pattern buttons, as on paper: a dot for a note, a line for one held on, a slash for a rest; counted below. */
-$("rh-patterns").append(
-  ...PATTERNS.map((p, i) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "rh-pat";
-    b.setAttribute("role", "radio");
-    b.dataset.pat = String(i);
-    const num = document.createElement("b");
-    num.textContent = String(i + 1);
-    const cells = [...p].map((c) => {
-      const el = document.createElement("i");
-      el.className = c === "x" ? "x" : c === "-" ? "h" : "r";
-      return el;
-    });
-    const counts = ["1", "и", "2", "и"].map((c) => {
-      const el = document.createElement("small");
-      el.textContent = c;
-      return el;
-    });
-    b.append(num, ...cells, ...counts);
-    b.setAttribute("aria-label", `Рисунок ${i + 1}: ${[...p].map((c, k) => `${["1", "и", "2", "и"][k]} ${c === "x" ? "нота" : c === "-" ? "тянется" : "пауза"}`).join(", ")}`);
-    b.addEventListener("click", () => {
-      settings.rhPattern = i;
-      saveSettings();
-      applyExercise();
-    });
-    return b;
-  }),
-);
+/** Rhythm patterns, by name; the chosen one is drawn beside the list as on paper: a dot for a note, a line
+ * for one held on, a slash for a rest. */
+const RH_NAMES = ["четыре восьмые", "четверть, две восьмые", "две восьмые, четверть", "четверть с точкой, восьмая", "восьмая, четверть с точкой", "пауза, три восьмые", "пауза, восьмая, пауза, восьмая", "пауза, две восьмые, пауза"];
+$<HTMLSelectElement>("rh-pattern").append(...PATTERNS.map((_, i) => new Option(`${i + 1}. ${RH_NAMES[i]}`, String(i))));
+$<HTMLSelectElement>("rh-pattern").addEventListener("change", (e) => {
+  settings.rhPattern = Number((e.target as HTMLSelectElement).value);
+  saveSettings();
+  applyExercise();
+});
 $<HTMLSelectElement>("rh-note").append(
   new Option("любая", ""),
   ...RH_NOTES.map(([n, s]) => new Option(`${n} — ${s} открытая`, n)),
@@ -3037,21 +3016,16 @@ $<HTMLInputElement>("rh-tol").addEventListener("input", (e) => {
   saveSettings();
   applyExercise();
 });
-for (const box of document.querySelectorAll<HTMLElement>(".rh-mini"))
-  box.append(...[...PATTERNS[Number(box.dataset.p)]].map((c) => Object.assign(document.createElement("i"), { className: c === "x" ? "x" : c === "-" ? "h" : "r" })));
-for (const el of document.querySelectorAll<HTMLElement>(".rh-item"))
-  el.addEventListener("click", () => {
-    settings.rhPattern = Number(el.dataset.rh);
-    if (!rhythmEx()) setExercise("pmrhythm");
-    else {
-      saveSettings();
-      applyExercise();
-    }
-  });
 function renderRhythmControls() {
-  for (const b of document.querySelectorAll<HTMLElement>(".rh-item"))
-    b.setAttribute("aria-checked", String(rhythmEx() && Number(b.dataset.rh) === settings.rhPattern));
-  for (const b of document.querySelectorAll<HTMLElement>(".rh-pat")) b.setAttribute("aria-checked", String(Number(b.dataset.pat) === settings.rhPattern));
+  $<HTMLSelectElement>("rh-pattern").value = String(settings.rhPattern);
+  $("rh-preview").replaceChildren(
+    ...[...pattern()].map((c, k) => {
+      const el = document.createElement("i");
+      el.className = c === "x" ? "x" : c === "-" ? "h" : "r";
+      el.dataset.count = ["1", "и", "2", "и"][k];
+      return el;
+    }),
+  );
   $<HTMLSelectElement>("rh-note").value = settings.rhNote;
   $<HTMLInputElement>("rh-tol").value = String(settings.rhTolMs);
   $("rh-tol-v").textContent = `±${settings.rhTolMs} мс`;

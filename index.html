@@ -271,16 +271,6 @@
             <button role="menuitemradio" data-ex="pmopen" aria-checked="false">Palm mute открытых струн</button>
             <button role="menuitemradio" data-ex="pmrhythm" aria-checked="false">Ритм palm mute</button>
             <button role="menuitemradio" data-ex="legato" aria-checked="false">Легато</button>
-            <hr />
-            <span class="menu-label">Рисунок для ритма palm mute</span>
-            <button role="menuitemradio" class="rh-item" data-rh="0" aria-checked="false"><span class="rh-mini" data-p="0"></span>1. четыре восьмые</button>
-            <button role="menuitemradio" class="rh-item" data-rh="1" aria-checked="false"><span class="rh-mini" data-p="1"></span>2. четверть, две восьмые</button>
-            <button role="menuitemradio" class="rh-item" data-rh="2" aria-checked="false"><span class="rh-mini" data-p="2"></span>3. две восьмые, четверть</button>
-            <button role="menuitemradio" class="rh-item" data-rh="3" aria-checked="false"><span class="rh-mini" data-p="3"></span>4. четверть с точкой, восьмая</button>
-            <button role="menuitemradio" class="rh-item" data-rh="4" aria-checked="false"><span class="rh-mini" data-p="4"></span>5. восьмая, четверть с точкой</button>
-            <button role="menuitemradio" class="rh-item" data-rh="5" aria-checked="false"><span class="rh-mini" data-p="5"></span>6. пауза, три восьмые</button>
-            <button role="menuitemradio" class="rh-item" data-rh="6" aria-checked="false"><span class="rh-mini" data-p="6"></span>7. пауза, восьмая, пауза, восьмая</button>
-            <button role="menuitemradio" class="rh-item" data-rh="7" aria-checked="false"><span class="rh-mini" data-p="7"></span>8. пауза, две восьмые, пауза</button>
           </div>
         </div>
         <div class="menu">
@@ -477,11 +467,11 @@
             <span class="hint"><span id="pm-sub">ребро ладони на струнах у подставки, нота короткая и глухая</span> · дисторшн «Дисторшн» на 100%</span>
           </div>
           <div id="rh-controls" class="rh-controls" hidden>
-            <div class="field">
-              <span>Ритмический рисунок · две доли восьмыми, повторяется</span>
-              <div id="rh-patterns" class="rh-patterns" role="radiogroup" aria-label="Ритмический рисунок"></div>
-            </div>
             <div class="rh-row">
+              <label class="field">
+                <span>Ритмический рисунок · две доли, повторяется</span>
+                <span class="rh-pick"><select id="rh-pattern"></select><span id="rh-preview" class="rh-mini rh-big" aria-hidden="true"></span></span>
+              </label>
               <label class="field">
                 <span>Нота</span>
                 <select id="rh-note"></select>
