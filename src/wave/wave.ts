@@ -3,7 +3,7 @@ import { SampleStore } from "./store";
 import type { ChannelMode } from "./capture-worklet";
 import { PM_LIMITS_MS, checkPitches, isPalmMuted, noteOf, pmLimitFor, stringOf, type PitchCheck, type PmNote } from "./pm";
 import { AMPS, MONITOR_DEFAULTS, Monitor, type DistType, type MonitorSettings } from "./monitor";
-import { BPM_MAX, BPM_MIN, clicksToRecording, initMetronome, metronomeOn, pokeMetronome, showMetronomeBpm, startMetronome, stopMetronome, toggleMetronome } from "./metronome";
+import { BPM_MAX, BPM_MIN, clicksToRecording, countInBeats, initMetronome, metronomeNote, metronomeOn, pokeMetronome, showMetronomeBpm, startMetronome, stopMetronome, toggleMetronome } from "./metronome";
 import { PATTERNS, judgeRhythm, slotName, type RhythmHit } from "./rhythm";
 import { findExtra, type Extra } from "./extra";
 import { SPEC_HI, SPEC_LO, specPos } from "./spectro";
@@ -576,6 +576,19 @@ function browserLatency() {
 /** The delay compensated for. */
 const latencyMs = () => (settings.latAuto ? browserLatency() * 1000 : (settings.latMs ?? Math.round(browserLatency() * 1000)));
 
+/** During the count-in the metronome plays the rhythm exercise's pattern too: twice in a 4/4 bar. */
+function countIn(at: number, startPos: number) {
+  status("Отсчёт: запись начнётся через такт…");
+  const from = startPos - (at - ctx!.currentTime);
+  if (rhythmEx()) {
+    const step = eighth();
+    for (let k = Math.ceil(from / step - 1e-6); k * step < startPos - 1e-6; k++)
+      if (pattern()[((k % 4) + 4) % 4] === "x") metronomeNote(at + k * step - startPos);
+  }
+  const r = rec;
+  setTimeout(() => rec === r && r && status(`Запись: ${r.take.name}`), Math.max(0, (at - ctx!.currentTime) * 1000));
+}
+
 function setRecording(on: boolean) {
   if (on === recording) return;
   // The rhythm exercise is played to the metronome: it starts first, so the take starts on its grid.
@@ -594,7 +607,9 @@ function setRecording(on: boolean) {
     tl.checkpoint();
     const now = ctx.currentTime;
     const clicks = clicksToRecording();
-    const at = clicks ? now + REC_LEAD_S : now;
+    // To the metronome, a bar is counted in first and nothing is kept from it.
+    const countIn = clicks ? (countInBeats() * 60) / settings.bpm : 0;
+    const at = clicks ? now + REC_LEAD_S + countIn : now;
     rec = { take, clip: tl.addClip(take, 0, 0, pos, lane), at, keepFrom: clicks ? at + latencyMs() / 1000 : 0 };
     selClip = rec.clip;
     selection = null;
@@ -606,7 +621,10 @@ function setRecording(on: boolean) {
     rec = null;
   }
   recording = on;
-  if (on) pokeMetronome();
+  if (on) {
+    pokeMetronome();
+    if (rec && rec.at > ctx!.currentTime + REC_LEAD_S) countIn(rec.at, rec.clip.pos / sr);
+  }
   $("wv-rec").classList.toggle("on", on);
   $("wv-rec").setAttribute("aria-pressed", String(on));
   clampView();
@@ -3012,7 +3030,20 @@ $<HTMLInputElement>("rh-tol").addEventListener("input", (e) => {
   saveSettings();
   applyExercise();
 });
+for (const box of document.querySelectorAll<HTMLElement>(".rh-mini"))
+  box.append(...[...PATTERNS[Number(box.dataset.p)]].map((c) => Object.assign(document.createElement("i"), { className: c === "x" ? "x" : c === "-" ? "h" : "r" })));
+for (const el of document.querySelectorAll<HTMLElement>(".rh-item"))
+  el.addEventListener("click", () => {
+    settings.rhPattern = Number(el.dataset.rh);
+    if (!rhythmEx()) setExercise("pmrhythm");
+    else {
+      saveSettings();
+      applyExercise();
+    }
+  });
 function renderRhythmControls() {
+  for (const b of document.querySelectorAll<HTMLElement>(".rh-item"))
+    b.setAttribute("aria-checked", String(rhythmEx() && Number(b.dataset.rh) === settings.rhPattern));
   for (const b of document.querySelectorAll<HTMLElement>(".rh-pat")) b.setAttribute("aria-checked", String(Number(b.dataset.pat) === settings.rhPattern));
   $<HTMLSelectElement>("rh-note").value = settings.rhNote;
   $<HTMLInputElement>("rh-tol").value = String(settings.rhTolMs);

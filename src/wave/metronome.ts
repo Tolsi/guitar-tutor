@@ -99,9 +99,10 @@ function followTransport(): boolean {
   newRun();
   // The next beat of the grid, or the one that has only just begun.
   const len = 60 / bpm;
-  const k = Math.max(0, Math.ceil((run.pos - 0.02) / len - 1e-6));
+  // Before a recording's start (its count-in) the position is negative, and so are the beats.
+  const k = Math.ceil((run.pos - 0.02) / len - 1e-6);
   nextAt = ctx!.currentTime + Math.max(0, k * len - run.pos);
-  beat = k % settings.beats;
+  beat = ((k % settings.beats) + settings.beats) % settings.beats;
   return true;
 }
 
@@ -166,6 +167,22 @@ export function pokeMetronome() {
 
 export const toggleMetronome = () => (timer ? stopMetronome() : void start());
 export const startMetronome = start;
+/** Beats counted in before a recording made to the metronome: one bar. */
+export const countInBeats = () => settings.beats;
+/** A note of a rhythm pattern, played by the metronome at an audio-clock time: lower and woodier than its clicks. */
+export function metronomeNote(at: number) {
+  if (!ctx || !out) return;
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = "triangle";
+  o.frequency.setValueAtTime(330, at);
+  o.frequency.exponentialRampToValueAtTime(160, at + 0.08);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(1, at + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.001, at + 0.12);
+  o.connect(g).connect(out);
+  o.start(at);
+  o.stop(at + 0.13);
+}
 export const metronomeOn = () => timer !== 0;
 
 function light() {
