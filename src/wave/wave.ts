@@ -232,6 +232,8 @@ export function setWaveVisible(v: boolean) {
     autoInput = false;
     if (!source) void openInput();
   }
+  // The rhythm exercise is played to the metronome; leaving the tab stops it, coming back starts it again.
+  if (v && rhythmEx() && !metronomeOn()) void startMetronome();
   if (v) {
     col = readColors();
     requestAnimationFrame(loop);
