@@ -223,8 +223,15 @@ function readColors(): Colors {
 let col = readColors();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => (col = readColors()));
 
+/** The input is switched on by itself once, the first time the tab is shown; after that only by hand. */
+let autoInput = true;
+
 export function setWaveVisible(v: boolean) {
   visible = v;
+  if (v && autoInput) {
+    autoInput = false;
+    if (!source) void openInput();
+  }
   if (v) {
     col = readColors();
     requestAnimationFrame(loop);
@@ -375,6 +382,22 @@ async function ensureCtx() {
   return c;
 }
 
+/** Browsers start sound only after the person has acted on the page: resume at the first click or key. */
+function resumeOnGesture(c: AudioContext) {
+  const strip = () => {
+    const s = $("wv-status");
+    s.textContent = s.textContent!.replace(/ — звук и запись пойдут.*$/, "");
+  };
+  c.addEventListener("statechange", () => c.state === "running" && strip());
+  // A site the browser already lets play sound starts at once.
+  void c.resume();
+  const go = () => {
+    void c.resume();
+    for (const t of ["pointerdown", "keydown"]) window.removeEventListener(t, go, true);
+  };
+  for (const t of ["pointerdown", "keydown"]) window.addEventListener(t, go, true);
+}
+
 async function openInput() {
   const status = $("wv-status");
   const start = $<HTMLButtonElement>("wv-start");
@@ -395,7 +418,9 @@ async function openInput() {
       },
     });
     const c = await ensureCtx();
-    await c.resume();
+    // Opened by itself on load the context stays suspended until the page is clicked or a key is pressed.
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) resumeOnGesture(c);
+    else await c.resume();
     source = c.createMediaStreamSource(stream);
     node = new AudioWorkletNode(c, "wave-capture", {
       numberOfInputs: 1,
@@ -429,7 +454,7 @@ async function openInput() {
 
     inputSince = performance.now();
     const track = stream.getAudioTracks()[0];
-    status.textContent = `Вход: ${track.label || "микрофон"}, ${sr / 1000} кГц`;
+    status.textContent = `Вход: ${track.label || "микрофон"}, ${sr / 1000} кГц` + (c.state === "running" ? "" : " — звук и запись пойдут после первого клика или нажатия клавиши на странице");
     start.textContent = "Выключить вход";
     start.disabled = false;
     $<HTMLButtonElement>("wv-rec").disabled = !monitor;
