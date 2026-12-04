@@ -1794,14 +1794,15 @@ function finishCalibration() {
   }
   const d = median(offs)!;
   const spread = median(offs.map((v) => Math.abs(v - d)))!;
-  const ms = Math.min(400, Math.max(0, Math.round(d * 1000)));
+  // Below zero: the player meets a click ahead of it, which is counted as their "on the beat".
+  const ms = Math.min(400, Math.max(-150, Math.round(d * 1000)));
   settings.latAuto = false;
   settings.latMs = ms;
   saveSettings();
   fillSettings();
   res.textContent =
     (d < 0
-      ? `Ноты в среднем на ${Math.round(-d * 1000)} мс раньше щелчка: задержки нет, вы играете с опережением. Компенсация 0 мс.`
+      ? `Ноты в среднем на ${Math.round(-d * 1000)} мс раньше щелчка: так вы попадаете в щелчок, это и будет «ровно». Компенсация −${-ms} мс.`
       : `Ноты приходят через ${Math.round(d * 1000)} мс после щелчка — компенсация ${ms} мс.`) +
     ` Нот: ${offs.length}, разброс ±${Math.round(spread * 1000)} мс.` +
     (spread > 0.03 ? " Игра неровная — повторите для точности." : "") +
