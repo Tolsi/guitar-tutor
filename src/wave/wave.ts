@@ -1766,7 +1766,7 @@ function stopCalibration() {
   cal = null;
 }
 
-/** Where each note starts: the level first reaching half its peak, near each click. */
+/** Where each note starts: the pick touching the string, the first rise out of the background before it sounds. */
 function calOffsets(clicks: number[], blocks: { t: number; x: Float32Array }[]) {
   if (!blocks.length) return [];
   const C = Math.max(1, Math.round(sr / 1000));
@@ -1792,6 +1792,9 @@ function calOffsets(clicks: number[], blocks: { t: number; x: Float32Array }[]) 
     if (pk < 0 || peak < 0.003 || peak < noise * 10) continue;
     let k = pk;
     while (k > 0 && env[k - 1] >= peak * 0.5 && envT[k - 1] >= click - 0.3 * step) k--;
+    // Back to the pick touching the string: the first rise out of the background before the note sounds.
+    const floor = Math.max(noise * 4, peak * 0.03);
+    while (k > 0 && env[k - 1] > floor && envT[k - 1] >= click - 0.3 * step) k--;
     out.push(envT[k] - click);
   }
   return out;
@@ -2110,7 +2113,7 @@ function findRhythm() {
   const step = eighth();
   const clips = tl.clips.map((c) => {
     const ns = c.take.pm.notes;
-    return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}`;
+    return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}:${ns.at(-1)?.touchAt}`;
   });
   const key = `${clips}|${step}|${pattern()}|${settings.rhTolMs}|${recording ? Math.floor(head() / step) : ""}`;
   if (key === rhKey) return;
@@ -2118,7 +2121,8 @@ function findRhythm() {
   const starts: { t: number; n: PmNote }[] = [];
   for (const c of tl.clips)
     for (const n of c.take.pm.notes)
-      if (n.start >= c.from && n.start < c.to) starts.push({ t: (c.pos + (n.soundAt ?? n.start) - c.from) / sr, n });
+      // The pick touching the string is the moment that meets the click; until it is measured, the sound.
+      if (n.start >= c.from && n.start < c.to) starts.push({ t: (c.pos + (n.touchAt ?? n.soundAt ?? n.start) - c.from) / sr, n });
   starts.sort((a, b) => a.t - b.t);
   // While recording, an eighth is missed once it has passed; afterwards, none after the last note.
   const until = recording ? head() : (starts.at(-1)?.t ?? 0) + step / 2;
