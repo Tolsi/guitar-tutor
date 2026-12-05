@@ -56,6 +56,8 @@ interface Settings {
   rhPattern: number;
   rhTolMs: number;
   rhNote: string;
+  /** What counts as a note's start for rhythm and delay calibration: the pick touching the string, or the note sounding. */
+  onsetAt: "touch" | "sound";
   /** What the timeline shows: the waveform, the spectrogram, the pitch and the loudness of the notes, in any mix (never nothing). */
   showWave: boolean;
   showPitch: boolean;
@@ -98,6 +100,7 @@ function loadSettings(): Settings {
     rhPattern: 0,
     rhTolMs: 40,
     rhNote: "E2",
+    onsetAt: "touch",
     showWave: true,
     showPitch: false,
     showLoud: false,
@@ -1705,6 +1708,7 @@ const FIELDS: Field[] = [
     },
   },
   { id: "st-lat", get: () => String(Math.round(latencyMs())), set: (v) => (settings.latMs = Number(v)), fmt: (v) => `${v} мс` },
+  { id: "st-onset", get: () => settings.onsetAt, set: (v) => (settings.onsetAt = v as Settings["onsetAt"]) },
   { id: "st-loudtol", get: () => String(settings.loudTolDb), set: (v) => (settings.loudTolDb = Number(v)), fmt: (v) => fmtTol(Number(v)) },
   { id: "st-attlim", get: () => String(settings.attLimMs), set: (v) => (settings.attLimMs = Number(v)), fmt: (v) => `${v} мс` },
 ];
@@ -1766,7 +1770,7 @@ function stopCalibration() {
   cal = null;
 }
 
-/** Where each note starts: the pick touching the string, the first rise out of the background before it sounds. */
+/** Where each note starts: the level first reaching half its peak, or before it the pick touching the string. */
 function calOffsets(clicks: number[], blocks: { t: number; x: Float32Array }[]) {
   if (!blocks.length) return [];
   const C = Math.max(1, Math.round(sr / 1000));
@@ -1794,7 +1798,7 @@ function calOffsets(clicks: number[], blocks: { t: number; x: Float32Array }[]) 
     while (k > 0 && env[k - 1] >= peak * 0.5 && envT[k - 1] >= click - 0.3 * step) k--;
     // Back to the pick touching the string: the first rise out of the background before the note sounds.
     const floor = Math.max(noise * 4, peak * 0.03);
-    while (k > 0 && env[k - 1] > floor && envT[k - 1] >= click - 0.3 * step) k--;
+    if (settings.onsetAt === "touch") while (k > 0 && env[k - 1] > floor && envT[k - 1] >= click - 0.3 * step) k--;
     out.push(envT[k] - click);
   }
   return out;
@@ -2115,14 +2119,15 @@ function findRhythm() {
     const ns = c.take.pm.notes;
     return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}:${ns.at(-1)?.touchAt}`;
   });
-  const key = `${clips}|${step}|${pattern()}|${settings.rhTolMs}|${recording ? Math.floor(head() / step) : ""}`;
+  const key = `${clips}|${settings.onsetAt}|${step}|${pattern()}|${settings.rhTolMs}|${recording ? Math.floor(head() / step) : ""}`;
   if (key === rhKey) return;
   rhKey = key;
   const starts: { t: number; n: PmNote }[] = [];
   for (const c of tl.clips)
     for (const n of c.take.pm.notes)
-      // The pick touching the string is the moment that meets the click; until it is measured, the sound.
-      if (n.start >= c.from && n.start < c.to) starts.push({ t: (c.pos + (n.touchAt ?? n.soundAt ?? n.start) - c.from) / sr, n });
+      // The pick touching the string, if that is the start chosen and it is measured yet; else the sound.
+      if (n.start >= c.from && n.start < c.to)
+        starts.push({ t: (c.pos + ((settings.onsetAt === "touch" ? n.touchAt : null) ?? n.soundAt ?? n.start) - c.from) / sr, n });
   starts.sort((a, b) => a.t - b.t);
   // While recording, an eighth is missed once it has passed; afterwards, none after the last note.
   const until = recording ? head() : (starts.at(-1)?.t ?? 0) + step / 2;
