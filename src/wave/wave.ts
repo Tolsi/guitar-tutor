@@ -2181,8 +2181,16 @@ let lgOff: ReadonlySet<IssueKind> = new Set(LG_CHECKS.filter((c) => !checked(c))
 /** Loudness of the notes by their start, s. */
 type LoudAt = Map<number, LoudNote>;
 const loudAtOf = (notes: LoudNote[]): LoudAt => new Map(notes.map((l) => [l.start, l]));
-const unevenBy = (l: LoudNote | undefined) =>
-  l && checked("loud") && l.comparable && l.diff !== null && Math.abs(l.diff) > settings.loudTolDb ? l.diff : null;
+/**
+ * dB a note is off, when it is uneven: off its neighbours by more than the tolerance, or off the whole take by
+ * more than twice it (a slow fade or swell, where each note is close to the next, is uneven too).
+ */
+const unevenBy = (l: LoudNote | undefined) => {
+  if (!l || !checked("loud") || !l.comparable) return null;
+  if (l.diff !== null && Math.abs(l.diff) > settings.loudTolDb) return l.diff;
+  if (l.offTake !== null && Math.abs(l.offTake) > 2 * settings.loudTolDb) return l.offTake;
+  return null;
+};
 function fmtTol(v: number) {
   return `±${String(v).replace(".", ",")} дБ`;
 }
@@ -2222,7 +2230,7 @@ const attackIssues = (n: PmNote, v: PmVerdict) => {
   if (v.double) out.push(`Двойная атака: медиатор ударил по струне дважды с разницей ${Math.round(n.doubleGap! * 1000)} мс. Бейте одним уверенным движением, не цепляйте струну.`);
   if (v.slowAttack) out.push(`Атака ${fmtAtt(n.attack)} — дольше ${settings.attLimMs} мс: медиатор задерживается на струне. Меньше погружайте медиатор и не дожимайте струну перед ударом.`);
   if (v.uneven !== null)
-    out.push(`Нота ${v.uneven > 0 ? "громче" : "тише"} соседних на той же струне на ${fmtLevel(Math.abs(v.uneven))} дБ: держите одну силу удара и одинаковый нажим ладони.`);
+    out.push(`Нота ${v.uneven > 0 ? "громче" : "тише"} соседних или средней громкости дубля на ${fmtLevel(Math.abs(v.uneven))} дБ: держите одну силу удара и одинаковый нажим ладони.`);
   if (v.extra)
     out.push(`Лишний звук через ${Math.round(v.extra.at * 1000)} мс после удара, ${Math.round(v.extra.length * 1000)} мс, на ${Math.round(v.extra.db)} дБ громче, чем у таких же нот: глушите соседние струны, не задевайте их и не отрывайте ладонь.`);
   if (v.detune !== null)
@@ -2395,7 +2403,7 @@ function renderPm() {
   $("pm-even").textContent = compared.length
     ? `${Math.round((compared.filter((l) => unevenBy(l) === null).length / compared.length) * 100)}%`
     : "—";
-  $("pm-even-tol").textContent = `${fmtTol(settings.loudTolDb)} на своей струне`;
+  $("pm-even-tol").textContent = `${fmtTol(settings.loudTolDb)} от соседних, ${fmtTol(2 * settings.loudTolDb)} от медианы`;
   const last = notes.at(-1);
   const box = $("pm-verdict");
   const v = last ? judgePm(last, checks, loudAt) : null;
