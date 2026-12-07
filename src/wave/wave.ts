@@ -33,10 +33,11 @@ const CHECKS = {
   lgStart: "начало ноты (пережим, подъезд, завышение)",
   lgDrift: "уплывание",
   lgTune: "строй ноты",
+  lgLoud: "ровность громкости",
 } as const;
 type Check = keyof typeof CHECKS;
 const PM_CHECKS: Check[] = ["rhythm", "note", "mute", "pitch", "attack", "double", "tune", "loud", "extra"];
-const LG_CHECKS: Check[] = ["lgWobble", "lgStart", "lgDrift", "lgTune"];
+const LG_CHECKS: Check[] = ["lgWobble", "lgStart", "lgDrift", "lgTune", "lgLoud"];
 const LG_ISSUES: Partial<Record<Check, IssueKind[]>> = {
   lgWobble: ["wobble"],
   lgStart: ["overshoot", "pickSharp", "undershoot"],
@@ -110,7 +111,8 @@ function loadSettings(): Settings {
     attLimMs: 70,
     latAuto: true,
     latMs: null,
-    checksOff: [],
+    // Legato is played softer on hammer-ons and pull-offs; judging its loudness is asked for, not assumed.
+    checksOff: ["lgLoud"],
     loudTolDb: 2.5,
     bpm: 120,
     grid: "4",
@@ -121,13 +123,15 @@ function loadSettings(): Settings {
     gateMarginDb: 10,
     autoGain: true,
     mon: { ...MONITOR_DEFAULTS },
-    rev: 2,
+    rev: 3,
   });
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}");
     const d = def();
     // Rev 2: real recordings put a clean pick attack at 30–55 ms, so the old 40 ms default flagged most notes.
     if ((saved.rev ?? 1) < 2 && saved.attLimMs === 40) delete saved.attLimMs;
+    // Rev 3: the legato loudness check came, off unless switched on.
+    if ((saved.rev ?? 1) < 3 && Array.isArray(saved.checksOff) && !saved.checksOff.includes("lgLoud")) saved.checksOff.push("lgLoud");
     // The two views used to exclude each other.
     if (saved.view === "pitch" && saved.showPitch === undefined) Object.assign(saved, { showWave: false, showPitch: true });
     delete saved.view;
@@ -136,7 +140,7 @@ function loadSettings(): Settings {
     if (!Array.isArray(saved.checksOff)) delete saved.checksOff;
     const lims = saved.pmLimsMs;
     if (!Array.isArray(lims) || lims.length !== 6 || !lims.every((v) => v >= PM_LIM_MIN && v <= PM_LIM_MAX)) delete saved.pmLimsMs;
-    return { ...d, ...saved, rev: 2, mon: { ...d.mon, ...(saved.mon ?? {}) } };
+    return { ...d, ...saved, rev: 3, mon: { ...d.mon, ...(saved.mon ?? {}) } };
   } catch {
     return def();
   }
@@ -1145,7 +1149,7 @@ function overviewRanks(W: number, spp: number): Uint8Array | null {
       return (take.lg.current ? [...take.lg.notes, take.lg.current] : take.lg.notes).map((n) => ({
         from: n.start * sr,
         to: n.end * sr,
-        rank: !n.eval ? RANK.wait : n.eval.clean ? RANK.good : RANK.bad,
+        rank: !n.eval ? RANK.wait : lgClean(n, take) ? RANK.good : RANK.bad,
       }));
     const notes = take.pm.notes;
     const checks = pitchChecks(notes), loudAt = loudAtOf(loudNotes(take));
@@ -2176,7 +2180,7 @@ function findExtras(take: Take) {
 
 const checked = (c: Check) => !settings.checksOff.includes(c);
 /** Legato issues not judged; replaced, never changed, so the analyzers notice. */
-let lgOff: ReadonlySet<IssueKind> = new Set(LG_CHECKS.filter((c) => !checked(c)).flatMap((c) => LG_ISSUES[c]!));
+let lgOff: ReadonlySet<IssueKind> = new Set(LG_CHECKS.filter((c) => !checked(c)).flatMap((c) => LG_ISSUES[c] ?? []));
 
 /** Loudness of the notes by their start, s. */
 type LoudAt = Map<number, LoudNote>;
@@ -2185,12 +2189,13 @@ const loudAtOf = (notes: LoudNote[]): LoudAt => new Map(notes.map((l) => [l.star
  * dB a note is off, when it is uneven: off its neighbours by more than the tolerance, or off the whole take by
  * more than twice it (a slow fade or swell, where each note is close to the next, is uneven too).
  */
-const unevenBy = (l: LoudNote | undefined) => {
-  if (!l || !checked("loud") || !l.comparable) return null;
+const unevenBy = (l: LoudNote | undefined) => (checked("loud") ? unevenOf(l) : null);
+function unevenOf(l: LoudNote | undefined) {
+  if (!l || !l.comparable) return null;
   if (l.diff !== null && Math.abs(l.diff) > settings.loudTolDb) return l.diff;
   if (l.offTake !== null && Math.abs(l.offTake) > 2 * settings.loudTolDb) return l.offTake;
   return null;
-};
+}
 function fmtTol(v: number) {
   return `±${String(v).replace(".", ",")} дБ`;
 }
@@ -2549,6 +2554,8 @@ function applyExercise() {
   wlKey = "";
   fillPmLims();
   $<HTMLInputElement>("pm-loud-tol").value = String(settings.loudTolDb);
+  $<HTMLInputElement>("wl-loud-tol").value = String(settings.loudTolDb);
+  $("wl-loud-tol-v").textContent = fmtTol(settings.loudTolDb);
   $("pm-loud-tol-v").textContent = fmtTol(settings.loudTolDb);
   $<HTMLInputElement>("pm-att-lim").value = String(settings.attLimMs);
   $("pm-att-lim-v").textContent = `${settings.attLimMs} мс`;
@@ -2713,7 +2720,7 @@ function fitPitch() {
 }
 
 /** As in the legato tab: green for a clean note, red for a faulty one, amber while it sounds. */
-const lgColor = (n: Note) => (n.eval ? (n.eval.clean ? col.good : col.clip) : col.wave);
+const lgColor = (n: Note, take: Take) => (n.eval ? (lgClean(n, take) ? col.good : col.clip) : col.wave);
 
 function drawPitch(g: CanvasRenderingContext2D, W: number, y0: number, h: number, dpr: number, xOf: (t: number) => number, c: Clip) {
   const top = y0 + Math.max(waveH(h) + specH(h), h > 46 * dpr ? 16 * dpr : 2 * dpr);
@@ -2774,7 +2781,7 @@ function drawPitch(g: CanvasRenderingContext2D, W: number, y0: number, h: number
   for (const n of clipNotes(c, lg.current ? [...lg.notes, lg.current] : lg.notes)) {
     const nx0 = xOf(n.start + shift), nx1 = xOf(n.end + shift);
     if (nx1 < 0 || nx0 > W) continue;
-    const color = lgColor(n);
+    const color = lgColor(n, c.take);
     const ev = n.eval;
     // The note's own row, tinted, so right and wrong are told apart at a glance.
     g.fillStyle = color;
@@ -2803,7 +2810,7 @@ function drawPitch(g: CanvasRenderingContext2D, W: number, y0: number, h: number
     });
     g.stroke();
     const name = noteName(n.midi);
-    const full = ev ? `${name} ${fmtCents(ev.center)}${ev.clean ? "" : ` ${ev.issues.map((i) => ISSUE_LABEL[i.kind]).join(", ")}`}` : name;
+    const full = ev ? `${name} ${fmtCents(ev.center)}${lgClean(n, c.take) ? "" : ` ${lgFaults(n, c.take).join(", ")}`}` : name;
     // Out of the magnified range: an arrow to where it is.
     const off = n.midi + 0.5 < pLo ? "↓" : n.midi - 0.5 > pHi ? "↑" : "";
     const label = off
@@ -2871,7 +2878,29 @@ const LOUD_SHARE = 0.28;
 const loudH = (laneH: number) =>
   !settings.showLoud ? 0 : settings.showWave || settings.showPitch || settings.showSpec ? Math.round(laneH * LOUD_SHARE) : laneH;
 
-const loudOfLegato = (notes: Note[]) => loudness(notes.map((n) => ({ start: n.start, end: n.end, db: n.peakDb })));
+/** Picked notes are compared with picked ones, legato with legato: a hammer-on is rightly softer than a pick. */
+const loudOfLegato = (notes: Note[]) =>
+  loudness(notes.map((n) => ({ start: n.start, end: n.end, db: n.peakDb, string: n.attack === "pick" ? 0 : 1 })));
+const lgLoudCache = new WeakMap<Take, { key: string; at: Map<Note, LoudNote> }>();
+function lgLoudAt(take: Take) {
+  const ns = take.lg.notes;
+  const key = `${ns.length}:${ns.at(-1)?.end}:${settings.loudTolDb}`;
+  let c = lgLoudCache.get(take);
+  if (c?.key !== key) {
+    const louds = loudOfLegato(ns);
+    lgLoudCache.set(take, (c = { key, at: new Map(ns.map((q, i) => [q, louds[i]])) }));
+  }
+  return c.at;
+}
+/** dB a legato-exercise note is off in loudness, when that is judged and it is uneven. */
+const lgUneven = (n: Note, take: Take | null) => (take && checked("lgLoud") ? unevenOf(lgLoudAt(take).get(n)) : null);
+/** Clean in every check, loudness included. */
+const lgClean = (n: Note, take: Take | null) => !!n.eval?.clean && lgUneven(n, take) === null;
+/** The note's faults, by name. */
+function lgFaults(n: Note, take: Take | null) {
+  const u = lgUneven(n, take);
+  return [...(n.eval?.issues.map((i) => ISSUE_LABEL[i.kind]) ?? []), ...(u === null ? [] : [u > 0 ? "громче соседних" : "тише соседних"])];
+}
 
 /** The take's notes as the exercise sees them: by pitch for legato, by pick attacks otherwise. */
 function loudNotes(take: Take): LoudNote[] {
@@ -3012,19 +3041,23 @@ function renderWl() {
   const louds = loudOfLegato(notes);
   const loudAt = new Map(notes.map((q, i) => [q, louds[i]]));
   renderLoudTile("wl", louds);
-  $("wl-verdict").dataset.state = !ev ? "none" : ev.clean ? "pm" : "open";
+  const good = !!n && lgClean(n, take);
+  $("wl-verdict").dataset.state = !ev ? "none" : good ? "pm" : "open";
   $("wl-badge").textContent = !n ? "—" : noteName(n.midi);
   $("wl-v-title").textContent = !n || !ev
     ? recording ? "Сыграйте ноту" : "Нажмите ● и сыграйте легато"
-    : ev.clean ? "Чистая нота" : ev.issues.map((i) => ISSUE_LABEL[i.kind]).join(", ");
+    : good ? "Чистая нота" : lgFaults(n, take).join(", ");
   const s = (v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}`;
   $("wl-v-sub").textContent = n && ev
     ? `${n.attack === "pick" ? "медиатор" : "легато"} · ${Math.round((n.end - n.start) * 1000)} мс · центр ${s(ev.center)} ц · отклонение ±${Math.round(ev.spread / 2)} ц · начало ${s(ev.overshoot)} ц · уплыв ${s(ev.drift)} ц · громкость ${fmtLoud(loudAt.get(n)!)}`
     : "";
-  $("wl-v-hint").textContent = ev ? ev.issues.map((i) => i.text).join(" ") : "";
+  const u = n ? lgUneven(n, take) : null;
+  $("wl-v-hint").textContent = ev
+    ? [...ev.issues.map((i) => i.text), ...(u === null ? [] : [`Нота ${u > 0 ? "громче" : "тише"} соседних ${n!.attack === "pick" ? "нот медиатором" : "легато-нот"} или средней громкости на ${fmtLevel(Math.abs(u))} дБ: ${n!.attack === "pick" ? "держите одну силу удара" : "бейте пальцем по струне с одинаковой силой"}.`])].join(" ")
+    : "";
 
   const sum = summarize(notes);
-  const pct = (a: Note[]) => (a.length ? `${Math.round((a.filter((n) => n.eval?.clean).length / a.length) * 100)}%` : "—");
+  const pct = (a: Note[]) => (a.length ? `${Math.round((a.filter((n) => lgClean(n, take)).length / a.length) * 100)}%` : "—");
   const leg = notes.filter((n) => n.attack === "legato");
   $("wl-count").textContent = String(sum.count);
   $("wl-clean").textContent = pct(notes);
@@ -3040,7 +3073,7 @@ function renderWl() {
       .reverse()
       .map((q) => {
         const b = document.createElement("button");
-        b.className = `pm-note ${q.eval?.clean ? "pm" : "open"}`;
+        b.className = `pm-note ${lgClean(q, take) ? "pm" : "open"}`;
         const clip = tl?.clips.find((c) => c.take === take && q.start * sr < c.to && q.end * sr > c.from);
         const at = Math.max(q.start, clip ? clip.from / sr : 0);
         const t = clip ? (clip.pos - clip.from) / sr + at : q.start;
@@ -3055,7 +3088,7 @@ function renderWl() {
         line("span", `${m}:${(t - m * 60).toFixed(2).padStart(5, "0")} · ${q.attack === "pick" ? "медиатор" : "легато"}`);
         line("span", `отклонение ±${Math.round(q.eval!.spread / 2)} ц`);
         line("span", `громкость ${fmtLoud(loudAt.get(q)!)}`);
-        if (!q.eval!.clean) line("span", q.eval!.issues.map((i) => ISSUE_LABEL[i.kind]).join(", ")).className = "pm-bad";
+        if (!lgClean(q, take)) line("span", lgFaults(q, take).join(", ")).className = "pm-bad";
         b.disabled = !clip;
         b.addEventListener("click", () => {
           follow = false;
@@ -3098,7 +3131,7 @@ function drawWlDetail() {
   g.fillRect(left, 0, X(ev.from) - left, H);
   g.fillRect(X(ev.to), 0, W - X(ev.to), H);
   g.globalAlpha = 1;
-  g.strokeStyle = lgColor(n);
+  g.strokeStyle = lgColor(n, focusTake()!);
   g.lineWidth = 2 * dpr;
   g.beginPath();
   n.points.forEach((p, i) => (i ? g.lineTo(X(p.t), Y(p.cents)) : g.moveTo(X(p.t), Y(p.cents))));
@@ -3131,6 +3164,11 @@ function setExercise(ex: Settings["exercise"]) {
 }
 for (const el of document.querySelectorAll<HTMLElement>("[data-ex]"))
   el.addEventListener("click", () => setExercise(el.dataset.ex as Settings["exercise"]));
+$<HTMLInputElement>("wl-loud-tol").addEventListener("input", (e) => {
+  settings.loudTolDb = Number((e.target as HTMLInputElement).value);
+  saveSettings();
+  applyExercise();
+});
 $<HTMLInputElement>("pm-loud-tol").addEventListener("input", (e) => {
   settings.loudTolDb = Number((e.target as HTMLInputElement).value);
   saveSettings();
@@ -3174,7 +3212,7 @@ for (const [id, list] of [["pm-checks", PM_CHECKS], ["wl-checks", LG_CHECKS]] as
       el.type = "checkbox";
       el.addEventListener("change", () => {
         settings.checksOff = el.checked ? settings.checksOff.filter((o) => o !== c) : [...settings.checksOff, c];
-        lgOff = new Set(LG_CHECKS.filter((k) => !checked(k)).flatMap((k) => LG_ISSUES[k]!));
+        lgOff = new Set(LG_CHECKS.filter((k) => !checked(k)).flatMap((k) => LG_ISSUES[k] ?? []));
         saveSettings();
         applyExercise();
       });
