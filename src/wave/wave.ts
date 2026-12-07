@@ -358,9 +358,19 @@ function routeTap(from: AudioNode) {
   tapFrom = from;
 }
 
-/** The audio context and timeline, created on first use (input or a file import). */
-async function ensureCtx() {
-  if (ctx) return ctx;
+/**
+ * The audio context and timeline, created on first use (input, a file import, the metronome). Callers that
+ * come while it is being made wait for the same one: two contexts would each have a recorder, and both would
+ * write into the take, block by block, one of them silence.
+ */
+let ctxMaking: Promise<AudioContext> | null = null;
+function ensureCtx() {
+  return (ctxMaking ??= makeCtx().catch((e) => {
+    ctxMaking = null; // try again next time
+    throw e;
+  }));
+}
+async function makeCtx() {
   // NAM models are trained at 48 kHz.
   let c: AudioContext;
   try {
