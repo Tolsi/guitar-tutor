@@ -130,12 +130,19 @@ jobs:
             if ($c) { $store.Add($c); "trusted: $($c.Subject)" }
           }
           $store.Close()
+          # Windows' privacy switch: let desktop apps use the microphone (no one is here to allow it).
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            $k = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+            New-Item -Path "$k\NonPackaged" -Force | Out-Null
+            Set-ItemProperty -Path $k -Name Value -Value Allow
+            Set-ItemProperty -Path "$k\NonPackaged" -Name Value -Value Allow
+          }
           $setup = Get-ChildItem $tools -Recurse -Filter VBCABLE_Setup_x64.exe | Select-Object -First 1
           Start-Process $setup.FullName -ArgumentList '-i', '-h' -Wait
           Start-Sleep 5
           Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table -AutoSize
           Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object Status, FriendlyName | Format-Table -AutoSize
-          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','Speakers (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
+          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','CABLE Input (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
           $env:GT_DEV_SCRIPT = "$PWD\loop.js"; $env:GT_LOG_FILE = "$PWD\loop.log"
           $p = Start-Process -FilePath "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.exe" -PassThru
           Start-Sleep 70; Stop-Process $p -Force -ErrorAction SilentlyContinue
