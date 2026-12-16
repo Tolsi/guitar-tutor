@@ -70,6 +70,11 @@ if(WIN32)
     endif()
 endif()
 
+# Linux: ALSA, and JACK (also how the build machine tests the sound, with JACK's dummy driver).
+if(UNIX AND NOT APPLE)
+    target_compile_definitions(GuitarTutor PRIVATE JUCE_JACK=1)
+endif()
+
 target_link_libraries(GuitarTutor PRIVATE
     juce::juce_gui_extra
     juce::juce_audio_utils
