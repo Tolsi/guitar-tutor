@@ -76,7 +76,11 @@ juce::WebBrowserComponent::Options MainComponent::options()
     using Args = const juce::Array<juce::var>&;
     auto arg = [] (Args a, int i) { return i < a.size() ? a[i] : juce::var(); };
 
+    // On Windows JUCE would take the old Internet Explorer control; WebView2 keeps its data in the user's profile.
+    const auto dataDir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("GuitarTutor");
     return juce::WebBrowserComponent::Options {}
+        .withBackend (juce::WebBrowserComponent::Options::Backend::webview2)
+        .withWinWebView2Options (juce::WebBrowserComponent::Options::WinWebView2 {}.withUserDataFolder (dataDir))
         .withNativeIntegrationEnabled()
         .withResourceProvider ([this] (const juce::String& url) { return resource (url); })
         .withKeepPageLoadedWhenBrowserIsHidden()
