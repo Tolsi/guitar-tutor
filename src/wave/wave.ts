@@ -458,6 +458,7 @@ async function openNativeInput() {
   try {
     const c = await ensureCtx();
     resumeOnGesture(c); // only for playing back takes
+    native!.targetRate = sr; // blocks at another rate are converted to the timeline's
     const r = await native!.open(settings.audio);
     if (!r.ok) {
       status.textContent = `Не удалось открыть звуковую карту: ${r.error}`;
@@ -480,7 +481,7 @@ async function openNativeInput() {
     const lat = Math.round((native!.inLatency + native!.outLatency) * 1000);
     status.textContent =
       `Вход: ${r.name}, ${r.sampleRate / 1000} кГц, задержка ${lat} мс (нативный звук)` +
-      (r.sampleRate !== sr ? ` — внимание: частота карты не ${sr / 1000} кГц, поставьте ${sr / 1000} кГц в «Настройке Audio-MIDI»` : "");
+      (r.sampleRate !== sr ? ` — карта работает на ${r.sampleRate / 1000} кГц: запись пересчитывается в ${sr / 1000} кГц, но усилители обучены на ${sr / 1000} кГц и звучат на другой частоте чуть иначе` : "");
     start.textContent = "Выключить вход";
     start.disabled = false;
     if (!monitor) void startMonitor();

@@ -136,23 +136,87 @@ export interface NativeMonitorSettings {
   cab: boolean;
 }
 
+/**
+ * Converts a stream at the card's rate to the timeline's, block after block without seams (cubic
+ * interpolation between the samples around each output instant). Shared-mode drivers (WASAPI) often run
+ * at 44.1 kHz while the timeline is 48 kHz.
+ */
+class Resampler {
+  /** The last input samples, newest last: the interpolation looks back one and ahead two. */
+  private hist = new Float32Array(4);
+  /** Input samples seen, and outputs made. */
+  private inCount = 0;
+  private outCount = 0;
+  constructor(
+    private readonly from: number,
+    private readonly to: number,
+  ) {}
+
+  push(x: Float32Array) {
+    const step = this.from / this.to;
+    const out: number[] = [];
+    for (let i = 0; i < x.length; i++) {
+      this.hist.copyWithin(0, 1);
+      this.hist[3] = x[i];
+      this.inCount++;
+      // Outputs whose instant lies between hist[1] and hist[2] (input index inCount - 3 and inCount - 2).
+      for (;;) {
+        const p = this.outCount * step;
+        const base = this.inCount - 3;
+        if (p >= base + 1) break;
+        if (p < base) {
+          this.outCount++;
+          continue;
+        }
+        const f = p - base;
+        const [y0, y1, y2, y3] = this.hist;
+        const c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+        out.push(((c3 * f + c2) * f + c1) * f + y1);
+        this.outCount++;
+      }
+    }
+    return Float32Array.from(out);
+  }
+}
+
 class NativeAudio {
   /** Driver-reported delays of the open device, s. */
   inLatency = 0;
   outLatency = 0;
   sampleRate = 48000;
   onBlock: ((dry: Float32Array, wet: Float32Array, t: number) => void) | null = null;
+  /** The rate the page works at (the timeline's); blocks at another rate are converted to it. */
+  targetRate = 48000;
+  private conv: { dry: Resampler; wet: Resampler; t0: number; seen: number; out: number; rate: number } | null = null;
   onChannels: ((r: NativeChannels) => void) | null = null;
 
   constructor() {
     J!.backend.addEventListener("audio", (e: { now: number; blocks: { t: number; dry: string; wet: string }[] }) => {
       setClock(e.now);
-      for (const b of e.blocks) this.onBlock?.(f32(b.dry), f32(b.wet), b.t);
+      for (const b of e.blocks) this.deliver(f32(b.dry), f32(b.wet), b.t);
     });
     J!.backend.addEventListener("channels", (e: NativeChannels & { now: number }) => {
       setClock(e.now);
       this.onChannels?.(e);
     });
+  }
+
+  private deliver(dry: Float32Array, wet: Float32Array, t: number) {
+    if (this.sampleRate === this.targetRate) {
+      this.conv = null;
+      return this.onBlock?.(dry, wet, t);
+    }
+    // A gap or a new device: start over from this block.
+    const c = this.conv;
+    if (!c || c.rate !== this.sampleRate || Math.abs(c.t0 + c.seen / this.sampleRate - t) > 0.05)
+      this.conv = { dry: new Resampler(this.sampleRate, this.targetRate), wet: new Resampler(this.sampleRate, this.targetRate), t0: t, seen: 0, out: 0, rate: this.sampleRate };
+    const cv = this.conv!;
+    cv.seen += dry.length;
+    const d = cv.dry.push(dry), w = cv.wet.push(wet);
+    // The interpolation runs two input samples behind; the time of the first output of this batch:
+    const at = cv.t0 + cv.out / this.targetRate;
+    cv.out += d.length;
+    if (d.length) this.onBlock?.(d, w, at);
   }
 
   /** The audio clock now, s: what the tones are scheduled on and the blocks are stamped with. */
