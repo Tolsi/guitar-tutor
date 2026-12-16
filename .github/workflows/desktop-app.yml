@@ -83,12 +83,11 @@ jobs:
       # ---- Sound through a virtual loopback, per system (see native/tests/loop.js)
       - name: Loopback test (Linux, JACK dummy driver)
         if: runner.os == 'Linux'
-        continue-on-error: true
         run: |
           sudo apt-get install -yq xvfb jackd2
           jackd -d dummy -r 48000 -p 256 > jack.log 2>&1 &
           sleep 3
-          sed -e 's|__TYPE__|JACK|' -e 's|__IN__||' -e 's|__OUT__||' -e 's|__CH__|-1|' native/tests/loop.js > loop.js
+          sed -e 's|__TYPE__|JACK|' -e 's|__IN__||' -e 's|__OUT__||' -e 's|__CH__|-1|' -e 's|__RATE__||' native/tests/loop.js > loop.js
           # The app's output back into its input, once it has joined JACK.
           # Again and again: the app reopens the device (new ports) as the test sets it up.
           ( for i in $(seq 1 60); do jack_connect "GuitarTutor:out_1" "GuitarTutor:in_1" 2>/dev/null && echo "connected at $i s"; sleep 1; done ) &
@@ -98,7 +97,6 @@ jobs:
 
       - name: Loopback test (macOS, BlackHole)
         if: runner.os == 'macOS'
-        continue-on-error: true
         run: |
           brew install --cask blackhole-2ch
           sudo killall coreaudiod || true
@@ -107,15 +105,18 @@ jobs:
           # Let the app hear its input: macOS asks for the microphone, and there is no one to answer here.
           sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
             "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, flags) VALUES ('kTCCServiceMicrophone','si.tol.guitartutor',0,2,4,1,0);" || true
-          sed -e 's|__TYPE__|CoreAudio|' -e 's|__IN__|BlackHole 2ch|' -e 's|__OUT__|BlackHole 2ch|' -e 's|__CH__|-1|' native/tests/loop.js > loop.js
-          GT_DEV_SCRIPT="$PWD/loop.js" GT_LOG_FILE="$PWD/loop.log" "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app/Contents/MacOS/Guitar Tutor" &
-          sleep 70; kill %1 || true
-          cat loop.log
-          grep -q "LOOP DONE" loop.log
+          # At 48 kHz, and at 44.1 kHz, where the page converts the card's blocks to the timeline's rate.
+          for rate in 48000 44100; do
+            sed -e 's|__TYPE__|CoreAudio|' -e 's|__IN__|BlackHole 2ch|' -e 's|__OUT__|BlackHole 2ch|' -e 's|__CH__|-1|' -e "s|__RATE__|$rate|" native/tests/loop.js > loop.js
+            rm -f loop.log
+            GT_DEV_SCRIPT="$PWD/loop.js" GT_LOG_FILE="$PWD/loop.log" "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app/Contents/MacOS/Guitar Tutor" &
+            sleep 75; kill %1 || true; sleep 2
+            echo "---- $rate Hz"; cat loop.log
+            grep -q "LOOP DONE" loop.log
+          done
 
       - name: Loopback test (Windows, VB-CABLE)
         if: runner.os == 'Windows'
-        continue-on-error: true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -142,7 +143,7 @@ jobs:
           Start-Sleep 5
           Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table -AutoSize
           Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object Status, FriendlyName | Format-Table -AutoSize
-          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','CABLE Input (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
+          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','CABLE Input (VB-Audio Virtual Cable)' -replace '__CH__','-1' -replace '__RATE__','' | Set-Content loop.js
           $env:GT_DEV_SCRIPT = "$PWD\loop.js"; $env:GT_LOG_FILE = "$PWD\loop.log"
           $p = Start-Process -FilePath "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.exe" -PassThru
           Start-Sleep 70; Stop-Process $p -Force -ErrorAction SilentlyContinue

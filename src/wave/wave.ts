@@ -190,12 +190,15 @@ let visible = false;
 let recording = false;
 /** The take being recorded and its clip. */
 /**
- * `at`: audio clock when the timeline passes the clip's start. `keepFrom`: the clock from which sound is kept:
- * later by the way out to the ears and back in, so what is played on a click lands on its place on the grid.
+ * `at`: audio clock when the timeline passes `start` (samples), where the take was started. `keepFrom`: the clock
+ * from which sound is kept: later by the way out to the ears and back in, so what is played on a click lands on its
+ * place on the grid, and a moment earlier for the quiet before the first note (the clip starts as much before `start`).
  */
-let rec: { take: Take; clip: Clip; at: number; keepFrom: number } | null = null;
+let rec: { take: Take; clip: Clip; at: number; keepFrom: number; start: number } | null = null;
 /** Time for the click on the very first beat to be scheduled, s. */
 const REC_LEAD_S = 0.05;
+/** Kept from before a recording made to the metronome starts, s. */
+const PRE_ROLL_S = 0.1;
 /** Keep the right edge of the view on the recording head. */
 let follow = true;
 let viewStart = 0;
@@ -759,7 +762,16 @@ function setRecording(on: boolean) {
     // To the metronome, a bar is counted in first and nothing is kept from it.
     const countIn = clicks ? (countInBeats() * 60) / settings.bpm : 0;
     const at = clicks ? now + REC_LEAD_S + countIn : now;
-    rec = { take, clip: tl.addClip(take, 0, 0, pos, lane), at, keepFrom: clicks ? at + latencyMs() / 1000 : 0 };
+    // To the metronome a first note comes right on the take's start; a moment kept from before it gives the
+    // analysis the quiet before that note. The clip starts that much earlier, so the timeline stays as is.
+    const pre = clicks ? Math.min(PRE_ROLL_S, pos / sr) : 0;
+    rec = {
+      take,
+      clip: tl.addClip(take, 0, 0, pos - Math.round(pre * sr), lane),
+      at,
+      keepFrom: clicks ? at + latencyMs() / 1000 - pre : 0,
+      start: pos,
+    };
     selClip = rec.clip;
     selection = null;
     follow = true;
@@ -772,7 +784,7 @@ function setRecording(on: boolean) {
   recording = on;
   if (on) {
     pokeMetronome();
-    if (rec && rec.at > clockNow() + REC_LEAD_S) countIn(rec.at, rec.clip.pos / sr);
+    if (rec && rec.at > clockNow() + REC_LEAD_S) countIn(rec.at, rec.start / sr);
   }
   $("wv-rec").classList.toggle("on", on);
   $("wv-rec").setAttribute("aria-pressed", String(on));
@@ -1785,7 +1797,7 @@ $("wv-ingain-reset").addEventListener("click", () => {
 
 initMetronome({ audio: ensureCtx, bpm: () => settings.bpm, setBpm, running: () => {
   if (play) return { key: play, pos: playPos() ?? 0, playing: true, recording: false };
-  return rec && { key: rec, pos: rec.clip.pos / sr + (clockNow() - rec.at), playing: false, recording: true };
+  return rec && { key: rec, pos: rec.start / sr + (clockNow() - rec.at), playing: false, recording: true };
 } });
 initTuner({ inputOn: () => !!node, openInput: () => void openInput() });
 

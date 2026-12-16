@@ -60,10 +60,10 @@ target_compile_definitions(GuitarTutor PRIVATE
     NAM_SAMPLE_FLOAT
     NAM_ENABLE_A2_FAST)
 
-# Windows: WASAPI and DirectSound always; ASIO with Steinberg's SDK (-DASIO_SDK_DIR=…/asiosdk).
-# Not built or tried on Windows yet.
+# Windows: WASAPI always; ASIO with Steinberg's SDK (-DASIO_SDK_DIR=…/asiosdk). No DirectSound: it lost a fifth of
+# the input on a test machine, and WASAPI does better on latency anyway.
 if(WIN32)
-    target_compile_definitions(GuitarTutor PRIVATE JUCE_WASAPI=1 JUCE_DIRECTSOUND=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+    target_compile_definitions(GuitarTutor PRIVATE JUCE_WASAPI=1 JUCE_DIRECTSOUND=0 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
     if(ASIO_SDK_DIR)
         target_compile_definitions(GuitarTutor PRIVATE JUCE_ASIO=1)
         target_include_directories(GuitarTutor PRIVATE ${ASIO_SDK_DIR}/common)
