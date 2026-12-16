@@ -59,8 +59,9 @@ jobs:
       - name: Build (macOS)
         if: runner.os == 'macOS'
         run: |
-          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-          cmake --build native/build --parallel
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build native/build --parallel "$(sysctl -n hw.ncpu)"
           mkdir -p out
           # A zip made by ditto keeps the bundle's symlinks and permissions.
           ditto -c -k --keepParent "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app" out/GuitarTutor-macos.zip
@@ -77,7 +78,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
-          cmake --build native/build --parallel
+          cmake --build native/build --parallel "$(nproc)"
           mkdir -p out && tar -C native/build/GuitarTutor_artefacts/Release -czf out/GuitarTutor-linux.tar.gz .
 
       - uses: actions/upload-artifact@v4
