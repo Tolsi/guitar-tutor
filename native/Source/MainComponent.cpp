@@ -112,7 +112,7 @@ juce::WebBrowserComponent::Options MainComponent::options()
             done (obj ({ { "types", toArray (s.types) }, { "type", s.type }, { "inputs", toArray (s.inputs) }, { "outputs", toArray (s.outputs) },
                          { "input", s.input }, { "output", s.output }, { "inputChannels", toArray (s.inputChannels) }, { "channel", s.channel },
                          { "sampleRates", rates }, { "bufferSizes", sizes }, { "sampleRate", s.sampleRate }, { "bufferSize", s.bufferSize },
-                         { "hasControlPanel", s.hasControlPanel }, { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() },
+                         { "hasControlPanel", s.hasControlPanel }, { "separate", s.separate }, { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() },
                          { "open", engine.isOpen() } }));
         })
         .withNativeFunction ("audioPanel", [this] (Args, Completion done)

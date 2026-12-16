@@ -97,6 +97,8 @@ export interface NativeSetup {
   sampleRate: number;
   bufferSize: number;
   hasControlPanel: boolean;
+  /** Inputs and outputs are chosen apart; not so with ASIO, where one device is both. */
+  separate: boolean;
   inLatency: number;
   outLatency: number;
   open: boolean;

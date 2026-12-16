@@ -51,6 +51,7 @@ public:
         double sampleRate = 0;
         int bufferSize = 0, channel = -1;
         bool hasControlPanel = false;
+        bool separate = true;          // inputs and outputs are chosen apart (not so with ASIO)
     };
     Setup setup();
     /** The driver's own settings window (ASIO). */

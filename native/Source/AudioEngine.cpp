@@ -108,6 +108,8 @@ juce::String AudioEngine::open (const Config& c)
     const auto ins = type->getDeviceNames (true), outs = type->getDeviceNames (false);
     setup.inputDeviceName = c.input.isNotEmpty() && ins.contains (c.input) ? c.input : ins[std::max (0, type->getDefaultDeviceIndex (true))];
     setup.outputDeviceName = c.output.isNotEmpty() && outs.contains (c.output) ? c.output : outs[std::max (0, type->getDefaultDeviceIndex (false))];
+    // ASIO: one device for both, the one chosen as the input.
+    if (! type->hasSeparateInputsAndOutputs()) setup.outputDeviceName = setup.inputDeviceName;
     // NAM models are trained at 48 kHz; a short buffer is the point of the native engine.
     setup.sampleRate = c.sampleRate > 0 ? c.sampleRate : 48000;
     setup.bufferSize = c.bufferSize > 0 ? c.bufferSize : 128;
@@ -136,6 +138,7 @@ AudioEngine::Setup AudioEngine::setup()
     if (auto* type = deviceManager.getCurrentDeviceTypeObject())
     {
         s.inputs = type->getDeviceNames (true);
+        s.separate = type->hasSeparateInputsAndOutputs();
         s.outputs = type->getDeviceNames (false);
     }
     const auto cur = deviceManager.getAudioDeviceSetup();

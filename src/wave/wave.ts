@@ -465,7 +465,9 @@ async function openNativeInput() {
       return;
     }
     nativeOn = true;
-    nativeSpeakers = /динамики|speakers/i.test(r.name.split(" → ").at(-1) ?? "");
+    // Windows calls headsets' outputs "Speakers (…)" too: those are on the head, not next to the mic.
+    const outName = r.name.split(" → ").at(-1) ?? "";
+    nativeSpeakers = /динамики|speakers/i.test(outName) && !/headset|headphone|наушник|гарнитур/i.test(outName);
     // The guitar input is chosen when the card is opened.
     inputMsg({ gain: 10 ** (settings.inGainDb / 20), gate: settings.gateOn, gateMarginDb: settings.gateMarginDb });
     native!.onBlock = (dry, wet, t) => {
@@ -3401,6 +3403,9 @@ async function fillAudioSetup() {
   const fixed = s.inLatency + s.outLatency - (2 * s.bufferSize) / rate;
   sel("au-buf", s.bufferSizes.map((b) => [String(b), `${b} сэмплов — ${ms(b / rate)} мс · вход + выход ${b === s.bufferSize ? "" : "≈ "}${Math.round((fixed + (2 * b) / rate) * 1000)} мс`]), String(s.bufferSize));
   $("au-panel").hidden = !s.hasControlPanel;
+  // ASIO: one device is both the input and the output.
+  $("au-out-row").hidden = !s.separate;
+  $("au-in-label").textContent = s.separate ? "Устройство входа" : "Устройство";
   $("au-info").textContent = s.open
     ? `Буфер ${s.bufferSize} сэмплов = ${ms(s.bufferSize / rate)} мс. Задержка по данным драйвера: вход ${ms(s.inLatency)} мс + выход ${ms(s.outLatency)} мс = ${ms(s.inLatency + s.outLatency)} мс.` +
       (s.sampleRate !== 48000 ? " Частота не 48 кГц: усилители будут звучать неверно." : "")
