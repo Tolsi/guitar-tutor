@@ -90,7 +90,8 @@ jobs:
           sleep 3
           sed -e 's|__TYPE__|JACK|' -e 's|__IN__||' -e 's|__OUT__||' -e 's|__CH__|-1|' native/tests/loop.js > loop.js
           # The app's output back into its input, once it has joined JACK.
-          ( for i in $(seq 1 60); do jack_connect "GuitarTutor:out_1" "GuitarTutor:in_1" 2>/dev/null && echo "connected" && jack_lsp -c && break; sleep 1; done ) &
+          # Again and again: the app reopens the device (new ports) as the test sets it up.
+          ( for i in $(seq 1 60); do jack_connect "GuitarTutor:out_1" "GuitarTutor:in_1" 2>/dev/null && echo "connected at $i s"; sleep 1; done ) &
           GT_DEV_SCRIPT="$PWD/loop.js" GT_LOG_FILE="$PWD/loop.log" timeout 70 xvfb-run -a "native/build/GuitarTutor_artefacts/Release/Guitar Tutor" || true
           cat loop.log; cat jack.log | tail -5
           grep -q "LOOP DONE" loop.log
@@ -134,7 +135,7 @@ jobs:
           Start-Sleep 5
           Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table -AutoSize
           Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object Status, FriendlyName | Format-Table -AutoSize
-          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','CABLE Input (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
+          (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','Speakers (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
           $env:GT_DEV_SCRIPT = "$PWD\loop.js"; $env:GT_LOG_FILE = "$PWD\loop.log"
           $p = Start-Process -FilePath "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.exe" -PassThru
           Start-Sleep 70; Stop-Process $p -Force -ErrorAction SilentlyContinue

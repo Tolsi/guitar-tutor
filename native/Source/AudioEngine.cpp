@@ -123,8 +123,16 @@ juce::String AudioEngine::open (const Config& c)
     setup.useDefaultOutputChannels = false;
     setup.outputChannels.clear();
     setup.outputChannels.setRange (0, 2, true);
-    const auto err = deviceManager.setAudioDeviceSetup (setup, true);
-    if (err.isNotEmpty()) return err;
+    auto err = deviceManager.setAudioDeviceSetup (setup, true);
+    if (err.isNotEmpty())
+    {
+        // Shared-mode drivers (WASAPI) open only at the device's own rate: fall back to the driver's choice.
+        setup.sampleRate = 0;
+        setup.bufferSize = 0;
+        const auto again = deviceManager.setAudioDeviceSetup (setup, true);
+        if (again.isNotEmpty()) return err;
+        err = {};
+    }
     if (deviceManager.getCurrentAudioDevice() == nullptr) return "Не удалось открыть звуковую карту";
     deviceManager.addAudioCallback (this);
     return {};
