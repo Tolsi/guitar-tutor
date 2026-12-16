@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 
+#include <cstring>
 #include <iostream>
 
 namespace
@@ -37,12 +38,22 @@ const char* mimeOf (const juce::String& path)
     return "application/octet-stream";
 }
 
-/** The built web app: inside the bundle, or next to the sources when run from the build folder. */
+/** The built web app: in the macOS bundle, next to the executable elsewhere, or the sources' dist folder. */
 juce::File webRoot()
 {
     const auto app = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
-    const auto inBundle = app.getChildFile ("Contents/Resources/web");
-    return inBundle.isDirectory() ? inBundle : juce::File (GT_DIST_DIR);
+    for (auto dir : { app.getChildFile ("Contents/Resources/web"),
+                      juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("web") })
+        if (dir.isDirectory()) return dir;
+    return juce::File (GT_DIST_DIR);
+}
+
+/** GT_LOG_FILE: the page's console also goes to this file (a Windows app has no console). */
+void logLine (const juce::String& line)
+{
+    std::cerr << line << std::endl;
+    static const auto path = juce::SystemStats::getEnvironmentVariable ("GT_LOG_FILE", {});
+    if (path.isNotEmpty()) juce::File (path).appendText (line + "\n", false, false, "\n");
 }
 }
 
@@ -172,7 +183,7 @@ juce::WebBrowserComponent::Options MainComponent::options()
         })
         .withNativeFunction ("log", [arg] (Args a, Completion done)
         {
-            std::cerr << "[page " << arg (a, 0).toString() << "] " << arg (a, 1).toString() << std::endl;
+            logLine ("[page " + arg (a, 0).toString() + "] " + arg (a, 1).toString());
             done ({});
         })
         .withNativeFunction ("tonesCancel", [this] (Args, Completion done)

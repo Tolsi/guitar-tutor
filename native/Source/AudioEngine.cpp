@@ -4,6 +4,7 @@
 #include "NAM/get_dsp.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace
 {

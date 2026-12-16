@@ -28,7 +28,8 @@ juce_add_gui_app(GuitarTutor
     MICROPHONE_PERMISSION_TEXT "Гитарный тренер слушает гитару со звуковой карты."
     CAMERA_PERMISSION_ENABLED TRUE
     CAMERA_PERMISSION_TEXT "Гитарный тренер смотрит на правую руку при игре боем."
-    NEEDS_WEB_BROWSER TRUE)
+    NEEDS_WEB_BROWSER TRUE
+    NEEDS_WEBVIEW2 TRUE)
 
 # NeuralAmpModelerCore: the amp models, with Eigen and nlohmann/json.
 file(GLOB NAM_SOURCES ${DEPS}/NAMCore/NAM/*.cpp ${DEPS}/NAMCore/NAM/*/*.cpp)
@@ -62,7 +63,7 @@ target_compile_definitions(GuitarTutor PRIVATE
 # Windows: WASAPI and DirectSound always; ASIO with Steinberg's SDK (-DASIO_SDK_DIR=…/asiosdk).
 # Not built or tried on Windows yet.
 if(WIN32)
-    target_compile_definitions(GuitarTutor PRIVATE JUCE_WASAPI=1 JUCE_DIRECTSOUND=1)
+    target_compile_definitions(GuitarTutor PRIVATE JUCE_WASAPI=1 JUCE_DIRECTSOUND=1 JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
     if(ASIO_SDK_DIR)
         target_compile_definitions(GuitarTutor PRIVATE JUCE_ASIO=1)
         target_include_directories(GuitarTutor PRIVATE ${ASIO_SDK_DIR}/common)
@@ -77,8 +78,14 @@ target_link_libraries(GuitarTutor PRIVATE
     juce::juce_recommended_lto_flags)
 
 # The built web app goes inside the bundle, on every build (it changes without the app being relinked).
+# On macOS into the bundle's Resources, elsewhere into a "web" folder next to the executable.
+if(APPLE)
+    set(GT_WEB_DEST "$<TARGET_BUNDLE_CONTENT_DIR:GuitarTutor>/Resources/web")
+else()
+    set(GT_WEB_DEST "$<TARGET_FILE_DIR:GuitarTutor>/web")
+endif()
 add_custom_target(GuitarTutorWeb ALL
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:GuitarTutor>/Resources/web"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../dist" "$<TARGET_BUNDLE_CONTENT_DIR:GuitarTutor>/Resources/web"
-    COMMENT "Copying the web app into the bundle")
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${GT_WEB_DEST}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../dist" "${GT_WEB_DEST}"
+    COMMENT "Copying the web app next to the app")
 add_dependencies(GuitarTutorWeb GuitarTutor)
