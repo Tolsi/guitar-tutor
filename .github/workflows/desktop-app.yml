@@ -90,7 +90,7 @@ jobs:
           sleep 3
           sed -e 's|__TYPE__|JACK|' -e 's|__IN__||' -e 's|__OUT__||' -e 's|__CH__|-1|' native/tests/loop.js > loop.js
           # The app's output back into its input, once it has joined JACK.
-          ( for i in $(seq 1 60); do jack_connect "Guitar Tutor:out_1" "Guitar Tutor:in_1" 2>/dev/null && echo "connected" && jack_lsp -c; sleep 1; done ) &
+          ( for i in $(seq 1 60); do jack_connect "GuitarTutor:out_1" "GuitarTutor:in_1" 2>/dev/null && echo "connected" && jack_lsp -c && break; sleep 1; done ) &
           GT_DEV_SCRIPT="$PWD/loop.js" GT_LOG_FILE="$PWD/loop.log" timeout 70 xvfb-run -a "native/build/GuitarTutor_artefacts/Release/Guitar Tutor" || true
           cat loop.log; cat jack.log | tail -5
           grep -q "LOOP DONE" loop.log
@@ -117,9 +117,23 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           Set-Service Audiosrv -StartupType Automatic; Start-Service Audiosrv
           choco install vb-cable -y --no-progress
-          Get-PnpDevice -Class AudioEndpoint | Select-Object Status, FriendlyName | Format-Table -AutoSize
+          # The package only unpacks the driver: install it, trusting its signers first so Windows does not ask.
+          $tools = 'C:\ProgramData\chocolatey\lib\vb-cable\tools'
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite')
+          Get-ChildItem $tools -Recurse -Include *.cat, VBCABLE_Setup_x64.exe | ForEach-Object {
+            $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate
+            if ($c) { $store.Add($c); "trusted: $($c.Subject)" }
+          }
+          $store.Close()
+          $setup = Get-ChildItem $tools -Recurse -Filter VBCABLE_Setup_x64.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '-i', '-h' -Wait
+          Start-Sleep 5
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Format-Table -AutoSize
+          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Select-Object Status, FriendlyName | Format-Table -AutoSize
           (Get-Content native/tests/loop.js) -replace '__TYPE__','Windows Audio' -replace '__IN__','CABLE Output (VB-Audio Virtual Cable)' -replace '__OUT__','CABLE Input (VB-Audio Virtual Cable)' -replace '__CH__','-1' | Set-Content loop.js
           $env:GT_DEV_SCRIPT = "$PWD\loop.js"; $env:GT_LOG_FILE = "$PWD\loop.log"
           $p = Start-Process -FilePath "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.exe" -PassThru

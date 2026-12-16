@@ -72,7 +72,7 @@ endif()
 
 # Linux: ALSA, and JACK (also how the build machine tests the sound, with JACK's dummy driver).
 if(UNIX AND NOT APPLE)
-    target_compile_definitions(GuitarTutor PRIVATE JUCE_JACK=1)
+    target_compile_definitions(GuitarTutor PRIVATE JUCE_JACK=1 JUCE_JACK_CLIENT_NAME="GuitarTutor")
 endif()
 
 target_link_libraries(GuitarTutor PRIVATE
