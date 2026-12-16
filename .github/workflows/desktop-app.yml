@@ -1,0 +1,86 @@
+# The desktop app for Windows, macOS and Linux: the web interface in a JUCE window, the sound native
+# (Windows: WASAPI, DirectSound, ASIO; macOS: CoreAudio; Linux: ALSA, JACK). Each build is an artifact.
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [native/**, src/**, index.html, .github/workflows/desktop-app.yml]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: JUCE and NeuralAmpModelerCore
+        shell: bash
+        run: |
+          mkdir -p native/deps && cd native/deps
+          git -c advice.detachedHead=false clone -q --depth 1 --branch 8.0.15 https://github.com/juce-framework/JUCE.git JUCE
+          git -c advice.detachedHead=false clone -q --depth 1 --branch v0.6.0 --recurse-submodules --shallow-submodules https://github.com/sdatkinson/NeuralAmpModelerCore.git NAMCore
+
+      # ---- Windows
+      - name: WebView2 SDK
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory "$env:RUNNER_TEMP\webview2"
+      - name: ASIO SDK (Steinberg)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.steinberg.net/asiosdk -OutFile "$env:RUNNER_TEMP\asiosdk.zip"
+          Expand-Archive "$env:RUNNER_TEMP\asiosdk.zip" "$env:RUNNER_TEMP\asiosdk"
+          $dir = (Get-ChildItem "$env:RUNNER_TEMP\asiosdk" -Directory | Select-Object -First 1).FullName
+          "ASIO_SDK_DIR=$($dir -replace '\\','/')" >> $env:GITHUB_ENV
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cmake -S native -B native/build -A x64 \
+            -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -m "$RUNNER_TEMP/webview2")" \
+            -DASIO_SDK_DIR="$ASIO_SDK_DIR"
+          cmake --build native/build --config Release --parallel
+          mkdir -p out && cp -r native/build/GuitarTutor_artefacts/Release out/GuitarTutor
+
+      # ---- macOS
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          cmake --build native/build --parallel
+          mkdir -p out
+          # A zip made by ditto keeps the bundle's symlinks and permissions.
+          ditto -c -k --keepParent "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app" out/GuitarTutor-macos.zip
+
+      # ---- Linux
+      - name: Libraries (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/build --parallel
+          mkdir -p out && tar -C native/build/GuitarTutor_artefacts/Release -czf out/GuitarTutor-linux.tar.gz .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GuitarTutor-${{ runner.os }}
+          path: out/
