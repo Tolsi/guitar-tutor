@@ -1,6 +1,7 @@
 // Live monitoring chain: input → distortion pedal → NAM amp → cabinet → volume → limiter → speakers.
 import namWorkletUrl from "./nam-worklet.ts?worker&url";
 import namWasmUrl from "@opendaw/nam-wasm/nam.wasm?url";
+import { native } from "./native-audio";
 
 const MODEL_BASE = "https://raw.githubusercontent.com/pelennor2170/NAM_models/main/";
 
@@ -81,6 +82,93 @@ function shaperCurve(type: DistType, drive: number) {
 }
 
 type Status = (text: string, busy?: boolean) => void;
+
+const ampCache = new Map<string, string>();
+/** A model's JSON: from the file chosen, or downloaded once per preset. */
+async function ampJson(id: string, file?: File) {
+  if (file) return file.text();
+  const preset = AMPS.find((a) => a.id === id);
+  if (!preset) throw new Error("неизвестная модель");
+  let json = ampCache.get(id);
+  if (!json) {
+    const r = await fetch(MODEL_BASE + encodeURIComponent(preset.file));
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    json = await r.text();
+    ampCache.set(id, json);
+  }
+  return json;
+}
+const ampLabel = (id: string, file?: File) => (file ? file.name : (AMPS.find((a) => a.id === id)?.name ?? id));
+
+/**
+ * The same chain in the desktop app's native engine: the settings go to it, and recorded audio played back by
+ * the page goes straight to the page's output.
+ */
+export class NativeMonitor {
+  readonly playIn: GainNode;
+  private on = false;
+  private loadSeq = 0;
+  s: MonitorSettings;
+
+  constructor(
+    readonly ctx: AudioContext,
+    s: MonitorSettings,
+    private readonly status: Status,
+  ) {
+    this.s = s;
+    this.playIn = ctx.createGain();
+    this.playIn.connect(ctx.destination);
+    this.apply();
+  }
+
+  static async create(ctx: AudioContext, s: MonitorSettings, status: Status) {
+    const m = new NativeMonitor(ctx, s, status);
+    if (s.amp !== "file") await m.loadAmp(s.amp);
+    return m;
+  }
+
+  get enabled() {
+    return this.on;
+  }
+
+  setEnabled(on: boolean) {
+    this.on = on;
+    this.apply();
+  }
+
+  apply() {
+    const s = this.s;
+    this.playIn.gain.value = dbToGain(s.volDb);
+    void native!.monitor({ enabled: this.on, inDb: s.inDb, volDb: s.volDb, dist: s.dist, distType: s.distType, drive: s.drive, tone: s.tone, levelDb: s.levelDb, cab: s.cab });
+  }
+
+  latencyMs() {
+    return Math.round((native!.inLatency + native!.outLatency) * 1000);
+  }
+
+  async loadAmp(id: string, file?: File) {
+    const seq = ++this.loadSeq;
+    if (id === "none") {
+      await native!.amp("");
+      this.status("Без усилителя: звук идёт напрямую (через кабинет, если он включён).");
+      return;
+    }
+    const label = ampLabel(id, file);
+    this.status(`Загружаю модель «${label}»…`, true);
+    let json: string;
+    try {
+      json = await ampJson(id, file);
+    } catch (e) {
+      if (seq === this.loadSeq) this.status(`Не удалось скачать модель: ${(e as Error).message}`);
+      return;
+    }
+    if (seq !== this.loadSeq) return;
+    const res = await native!.amp(json);
+    if (seq !== this.loadSeq) return;
+    const trim = Math.round(res.trimDb);
+    this.status(res.ok ? `Усилитель: ${label} · громкость выровнена на ${trim > 0 ? "+" : ""}${trim} дБ` : `Файл «${label}» не подходит: ${res.error || "это не модель NAM"}.`);
+  }
+}
 
 /** A two-way switch between a dry path and an effect path, crossfaded to avoid clicks. */
 class Bypass {

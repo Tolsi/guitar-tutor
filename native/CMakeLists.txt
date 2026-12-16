@@ -1,0 +1,84 @@
+# Гитарный тренер as a desktop app: the web interface in a JUCE window, the sound (input, amp, metronome,
+# recording clock) in a native engine for low latency.
+#
+#   npm run build                       # the web app, into ../dist
+#   cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+#   cmake --build native/build
+#
+# JUCE and NeuralAmpModelerCore are expected in native/deps (see native/README.md).
+
+cmake_minimum_required(VERSION 3.22)
+project(GuitarTutor VERSION 0.1.0 LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "")
+
+set(DEPS ${CMAKE_CURRENT_SOURCE_DIR}/deps)
+add_subdirectory(${DEPS}/JUCE ${CMAKE_BINARY_DIR}/JUCE)
+
+juce_add_gui_app(GuitarTutor
+    PRODUCT_NAME "Guitar Tutor"
+    BUNDLE_ID si.tol.guitartutor
+    COMPANY_NAME "tol.si"
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Гитарный тренер слушает гитару со звуковой карты."
+    CAMERA_PERMISSION_ENABLED TRUE
+    CAMERA_PERMISSION_TEXT "Гитарный тренер смотрит на правую руку при игре боем."
+    NEEDS_WEB_BROWSER TRUE)
+
+# NeuralAmpModelerCore: the amp models, with Eigen and nlohmann/json.
+file(GLOB NAM_SOURCES ${DEPS}/NAMCore/NAM/*.cpp ${DEPS}/NAMCore/NAM/*/*.cpp)
+if(MSVC)
+    set_source_files_properties(${NAM_SOURCES} PROPERTIES COMPILE_OPTIONS "/w;/O2")
+else()
+    set_source_files_properties(${NAM_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-O3")
+endif()
+
+target_sources(GuitarTutor PRIVATE
+    Source/Main.cpp
+    Source/MainComponent.cpp
+    Source/AudioEngine.cpp
+    ${NAM_SOURCES})
+
+target_include_directories(GuitarTutor PRIVATE
+    ${DEPS}/NAMCore
+    ${DEPS}/NAMCore/NAM
+    ${DEPS}/NAMCore/Dependencies/eigen
+    ${DEPS}/NAMCore/Dependencies/nlohmann)
+
+target_compile_definitions(GuitarTutor PRIVATE
+    JUCE_WEB_BROWSER=1
+    JUCE_USE_CURL=0
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:GuitarTutor,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:GuitarTutor,JUCE_VERSION>"
+    GT_DIST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dist"
+    NAM_SAMPLE_FLOAT
+    NAM_ENABLE_A2_FAST)
+
+# Windows: WASAPI and DirectSound always; ASIO with Steinberg's SDK (-DASIO_SDK_DIR=…/asiosdk).
+# Not built or tried on Windows yet.
+if(WIN32)
+    target_compile_definitions(GuitarTutor PRIVATE JUCE_WASAPI=1 JUCE_DIRECTSOUND=1)
+    if(ASIO_SDK_DIR)
+        target_compile_definitions(GuitarTutor PRIVATE JUCE_ASIO=1)
+        target_include_directories(GuitarTutor PRIVATE ${ASIO_SDK_DIR}/common)
+    endif()
+endif()
+
+target_link_libraries(GuitarTutor PRIVATE
+    juce::juce_gui_extra
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags)
+
+# The built web app goes inside the bundle, on every build (it changes without the app being relinked).
+add_custom_target(GuitarTutorWeb ALL
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:GuitarTutor>/Resources/web"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../dist" "$<TARGET_BUNDLE_CONTENT_DIR:GuitarTutor>/Resources/web"
+    COMMENT "Copying the web app into the bundle")
+add_dependencies(GuitarTutorWeb GuitarTutor)

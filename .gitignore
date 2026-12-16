@@ -2,3 +2,5 @@ node_modules
 dist
 public/wasm
 public/models
+native/deps/
+native/build/

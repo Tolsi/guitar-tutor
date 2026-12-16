@@ -1,0 +1,226 @@
+#include "MainComponent.h"
+
+#include <iostream>
+
+namespace
+{
+juce::var obj (std::initializer_list<std::pair<const char*, juce::var>> props)
+{
+    auto* o = new juce::DynamicObject();
+    for (auto& [k, v] : props) o->setProperty (k, v);
+    return juce::var (o);
+}
+
+juce::var toArray (const juce::StringArray& a)
+{
+    juce::Array<juce::var> out;
+    for (auto& s : a) out.add (s);
+    return out;
+}
+
+juce::String base64 (const float* data, int n)
+{
+    return juce::Base64::toBase64 (data, (size_t) n * sizeof (float));
+}
+
+const char* mimeOf (const juce::String& path)
+{
+    const auto ext = path.fromLastOccurrenceOf (".", false, false).toLowerCase();
+    if (ext == "html") return "text/html";
+    if (ext == "js" || ext == "mjs") return "text/javascript";
+    if (ext == "css") return "text/css";
+    if (ext == "wasm") return "application/wasm";
+    if (ext == "json") return "application/json";
+    if (ext == "svg") return "image/svg+xml";
+    if (ext == "png") return "image/png";
+    if (ext == "woff2") return "font/woff2";
+    return "application/octet-stream";
+}
+
+/** The built web app: inside the bundle, or next to the sources when run from the build folder. */
+juce::File webRoot()
+{
+    const auto app = juce::File::getSpecialLocation (juce::File::currentApplicationFile);
+    const auto inBundle = app.getChildFile ("Contents/Resources/web");
+    return inBundle.isDirectory() ? inBundle : juce::File (GT_DIST_DIR);
+}
+}
+
+std::optional<juce::WebBrowserComponent::Resource> MainComponent::resource (const juce::String& url)
+{
+    auto path = url.upToFirstOccurrenceOf ("?", false, false).upToFirstOccurrenceOf ("#", false, false);
+    if (path.isEmpty() || path == "/") path = "/index.html";
+    const auto file = webRoot().getChildFile (path.substring (1));
+    if (! file.existsAsFile() || ! file.isAChildOf (webRoot())) return std::nullopt;
+    juce::MemoryBlock data;
+    file.loadFileAsData (data);
+    std::vector<std::byte> bytes (data.getSize());
+    std::memcpy (bytes.data(), data.getData(), data.getSize());
+    return juce::WebBrowserComponent::Resource { std::move (bytes), mimeOf (path) };
+}
+
+juce::WebBrowserComponent::Options MainComponent::options()
+{
+    using Completion = juce::WebBrowserComponent::NativeFunctionCompletion;
+    using Args = const juce::Array<juce::var>&;
+    auto arg = [] (Args a, int i) { return i < a.size() ? a[i] : juce::var(); };
+
+    return juce::WebBrowserComponent::Options {}
+        .withNativeIntegrationEnabled()
+        .withResourceProvider ([this] (const juce::String& url) { return resource (url); })
+        .withKeepPageLoadedWhenBrowserIsHidden()
+        .withNativeFunction ("audioDevices", [this] (Args, Completion done)
+        {
+            const auto d = engine.devices();
+            done (obj ({ { "inputs", toArray (d.inputs) }, { "outputs", toArray (d.outputs) }, { "input", d.input }, { "output", d.output } }));
+        })
+        .withNativeFunction ("audioOpen", [this, arg] (Args a, Completion done)
+        {
+            const auto o = arg (a, 0);
+            AudioEngine::Config c;
+            c.type = o["type"].toString();
+            c.input = o["input"].toString();
+            c.output = o["output"].toString();
+            c.sampleRate = (double) o.getProperty ("sampleRate", 48000.0);
+            c.bufferSize = (int) o.getProperty ("bufferSize", 128);
+            c.channel = (int) o.getProperty ("channel", -1);
+            const auto err = engine.open (c);
+            done (obj ({ { "ok", err.isEmpty() }, { "error", err }, { "sampleRate", engine.sampleRate() }, { "name", engine.deviceName() },
+                         { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() }, { "now", engine.now() } }));
+        })
+        .withNativeFunction ("audioSetup", [this] (Args, Completion done)
+        {
+            const auto s = engine.setup();
+            juce::Array<juce::var> rates, sizes;
+            for (auto r : s.sampleRates) rates.add (r);
+            for (auto b : s.bufferSizes) sizes.add (b);
+            done (obj ({ { "types", toArray (s.types) }, { "type", s.type }, { "inputs", toArray (s.inputs) }, { "outputs", toArray (s.outputs) },
+                         { "input", s.input }, { "output", s.output }, { "inputChannels", toArray (s.inputChannels) }, { "channel", s.channel },
+                         { "sampleRates", rates }, { "bufferSizes", sizes }, { "sampleRate", s.sampleRate }, { "bufferSize", s.bufferSize },
+                         { "hasControlPanel", s.hasControlPanel }, { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() },
+                         { "open", engine.isOpen() } }));
+        })
+        .withNativeFunction ("audioPanel", [this] (Args, Completion done)
+        {
+            done (engine.showControlPanel());
+        })
+        .withNativeFunction ("audioClose", [this] (Args, Completion done)
+        {
+            engine.close();
+            done ({});
+        })
+        .withNativeFunction ("audioClock", [this] (Args, Completion done)
+        {
+            done (obj ({ { "now", engine.now() }, { "sampleRate", engine.sampleRate() },
+                         { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() } }));
+        })
+        .withNativeFunction ("audioInput", [this, arg] (Args a, Completion done)
+        {
+            const auto o = arg (a, 0);
+            if (o.hasProperty ("mode")) engine.setChannelMode (o["mode"].isString() ? -1 : (int) o["mode"]);
+            if (o.hasProperty ("gain")) engine.setInputGain ((float) (double) o["gain"]);
+            if (o.hasProperty ("gate")) engine.setGate ((bool) o["gate"], (float) (double) o.getProperty ("gateMarginDb", 10.0));
+            done ({});
+        })
+        .withNativeFunction ("monitorSet", [this, arg] (Args a, Completion done)
+        {
+            const auto o = arg (a, 0);
+            AudioEngine::Monitor m;
+            m.enabled = (bool) o["enabled"];
+            m.inDb = (float) (double) o["inDb"];
+            m.volDb = (float) (double) o["volDb"];
+            m.dist = (bool) o["dist"];
+            const auto type = o["distType"].toString();
+            m.distType = type == "od" ? 0 : type == "dist" ? 1 : 2;
+            m.drive = (float) (double) o["drive"];
+            m.tone = (float) (double) o["tone"];
+            m.levelDb = (float) (double) o["levelDb"];
+            m.cab = (bool) o["cab"];
+            engine.setMonitor (m);
+            done ({});
+        })
+        .withNativeFunction ("ampLoad", [this, arg] (Args a, Completion done)
+        {
+            const auto r = engine.loadAmp (arg (a, 0).toString());
+            done (obj ({ { "ok", r.ok }, { "loudness", r.loudness }, { "trimDb", r.trimDb }, { "expectedRate", r.expectedRate }, { "error", r.error } }));
+        })
+        .withNativeFunction ("tones", [this, arg] (Args a, Completion done)
+        {
+            std::vector<AudioEngine::Tone> tones;
+            if (auto* list = arg (a, 0).getArray())
+                for (auto& v : *list)
+                {
+                    AudioEngine::Tone t;
+                    t.at = (double) v["at"];
+                    t.freq = (float) (double) v.getProperty ("freq", 1000.0);
+                    t.freqEnd = (float) (double) v.getProperty ("freqEnd", 0.0);
+                    t.sweep = (float) (double) v.getProperty ("sweep", 0.0);
+                    t.attack = (float) (double) v.getProperty ("attack", 0.001);
+                    t.decay = (float) (double) v.getProperty ("decay", 0.05);
+                    t.stop = (float) (double) v.getProperty ("stop", 0.06);
+                    t.peak = (float) (double) v.getProperty ("peak", 0.5);
+                    t.wave = v.getProperty ("wave", "sine").toString() == "triangle" ? 1 : 0;
+                    tones.push_back (t);
+                }
+            engine.addTones (tones);
+            done ({});
+        })
+        .withNativeFunction ("devScript", [] (Args, Completion done)
+        {
+            const auto path = juce::SystemStats::getEnvironmentVariable ("GT_DEV_SCRIPT", {});
+            done (path.isNotEmpty() ? juce::File (path).loadFileAsString() : juce::String());
+        })
+        .withNativeFunction ("log", [arg] (Args a, Completion done)
+        {
+            std::cerr << "[page " << arg (a, 0).toString() << "] " << arg (a, 1).toString() << std::endl;
+            done ({});
+        })
+        .withNativeFunction ("tonesCancel", [this] (Args, Completion done)
+        {
+            engine.cancelTones();
+            done ({});
+        });
+}
+
+MainComponent::MainComponent()
+{
+    browser = std::make_unique<juce::WebBrowserComponent> (options());
+    addAndMakeVisible (*browser);
+    const auto dev = juce::SystemStats::getEnvironmentVariable ("GT_WEB_URL", {});
+    browser->goToURL ((dev.isNotEmpty() ? dev : juce::WebBrowserComponent::getResourceProviderRoot()) + "#wave");
+    setSize (1400, 900);
+    startTimer (15);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    engine.close();
+}
+
+void MainComponent::resized()
+{
+    browser->setBounds (getLocalBounds());
+}
+
+void MainComponent::timerCallback()
+{
+    blocks.clear();
+    engine.takeBlocks (blocks);
+    if (! blocks.empty())
+    {
+        juce::Array<juce::var> list;
+        for (auto& b : blocks)
+            list.add (obj ({ { "t", b.t }, { "dry", base64 (b.dry.data(), AudioEngine::blockSize) }, { "wet", base64 (b.wet.data(), AudioEngine::blockSize) } }));
+        browser->emitEventIfBrowserIsVisible ("audio", obj ({ { "now", engine.now() }, { "blocks", list } }));
+    }
+    if (++ticks % 7 == 0 && engine.isOpen())
+    {
+        const auto r = engine.channelReport();
+        juce::Array<juce::var> db;
+        for (int c = 0; c < std::max (r.channels, 1); ++c) db.add (r.db[c]);
+        browser->emitEventIfBrowserIsVisible ("channels", obj ({ { "sel", r.sel }, { "channels", r.channels }, { "db", db },
+                                                                 { "floorDb", r.hasFloor ? juce::var (r.floorDb) : juce::var() },
+                                                                 { "gateOpen", r.gateOpen }, { "now", engine.now() } }));
+    }
+}

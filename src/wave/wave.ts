@@ -2,7 +2,8 @@ import workletUrl from "./capture-worklet.ts?worker&url";
 import { SampleStore } from "./store";
 import type { ChannelMode } from "./capture-worklet";
 import { PM_LIMITS_MS, checkPitches, isPalmMuted, noteOf, pmLimitFor, stringOf, type PitchCheck, type PmNote } from "./pm";
-import { AMPS, MONITOR_DEFAULTS, Monitor, type DistType, type MonitorSettings } from "./monitor";
+import { AMPS, MONITOR_DEFAULTS, Monitor, NativeMonitor, type DistType, type MonitorSettings } from "./monitor";
+import { NATIVE_DEFAULTS, native, type NativeConfig } from "./native-audio";
 import { BPM_MAX, BPM_MIN, clicksToRecording, countInBeats, initMetronome, metronomeNote, metronomeOn, pokeMetronome, showMetronomeBpm, startMetronome, stopMetronome, toggleMetronome } from "./metronome";
 import { PATTERNS, judgeRhythm, slotName, type RhythmHit } from "./rhythm";
 import { findExtra, type Extra } from "./extra";
@@ -88,6 +89,8 @@ interface Settings {
   /** Fit the wave height to the visible peak. */
   autoGain: boolean;
   mon: MonitorSettings;
+  /** The sound card of the desktop app. */
+  audio: NativeConfig;
   /** Settings format revision, for moving old defaults. */
   rev: number;
 }
@@ -123,6 +126,7 @@ function loadSettings(): Settings {
     gateMarginDb: 10,
     autoGain: true,
     mon: { ...MONITOR_DEFAULTS },
+    audio: { ...NATIVE_DEFAULTS },
     rev: 3,
   });
   try {
@@ -140,7 +144,7 @@ function loadSettings(): Settings {
     if (!Array.isArray(saved.checksOff)) delete saved.checksOff;
     const lims = saved.pmLimsMs;
     if (!Array.isArray(lims) || lims.length !== 6 || !lims.every((v) => v >= PM_LIM_MIN && v <= PM_LIM_MAX)) delete saved.pmLimsMs;
-    return { ...d, ...saved, rev: 3, mon: { ...d.mon, ...(saved.mon ?? {}) } };
+    return { ...d, ...saved, rev: 3, mon: { ...d.mon, ...(saved.mon ?? {}) }, audio: { ...d.audio, ...(saved.audio ?? {}) } };
   } catch {
     return def();
   }
@@ -159,6 +163,21 @@ if (settings.mon.amp === "file") settings.mon.amp = MONITOR_DEFAULTS.amp;
 let ctx: AudioContext | null = null;
 let stream: MediaStream | null = null;
 let source: MediaStreamAudioSourceNode | null = null;
+/** The desktop app's native engine has the sound card open. */
+let nativeOn = false;
+/** Monitoring to the computer's speakers was switched on by hand. */
+let speakersOk = false;
+/** The native engine plays to the computer's own speakers, next to its microphone. */
+let nativeSpeakers = false;
+/** The input is on: the browser's or the native one. */
+const inputOn = () => !!source || nativeOn;
+/** The clock recordings and clicks are timed by: the native engine's in the desktop app. */
+const clockNow = () => (native ? native.now() : ctx!.currentTime);
+/** Input settings, to the capture worklet or to the native engine. */
+function inputMsg(m: { mode?: ChannelMode; gain?: number; gate?: boolean; gateMarginDb?: number }) {
+  if (native) void native.input(m);
+  else node?.port.postMessage(m);
+}
 let node: AudioWorkletNode | null = null;
 /** Records the processed signal; fed by the effect chain, or straight by the input until it is up. */
 let tap: AudioWorkletNode | null = null;
@@ -237,7 +256,7 @@ export function setWaveVisible(v: boolean) {
   visible = v;
   if (v && autoInput) {
     autoInput = false;
-    if (!source) void openInput();
+    if (!inputOn()) void openInput();
   }
   // The rhythm exercise is played to the metronome; leaving the tab stops it, coming back starts it again.
   if (v && rhythmEx() && !metronomeOn()) void startMetronome();
@@ -323,7 +342,7 @@ function showNoise() {
 
 function setInGain(db: number) {
   settings.inGainDb = Math.min(50, Math.max(0, db));
-  node?.port.postMessage({ gain: 10 ** (settings.inGainDb / 20) });
+  inputMsg({ gain: 10 ** (settings.inGainDb / 20) });
   const now = performance.now();
   if (now - lastGainSave > 2000) {
     lastGainSave = now;
@@ -394,7 +413,9 @@ async function makeCtx() {
     channelCountMode: "explicit",
     channelInterpretation: "discrete",
   });
-  tap.port.onmessage = (e: MessageEvent<{ wet: Float32Array; dry: Float32Array; t: number }>) => onTapBlock(e.data.wet, e.data.dry, e.data.t);
+  // In the desktop app the native engine records; this one would add silence of its own.
+  if (!native)
+    tap.port.onmessage = (e: MessageEvent<{ wet: Float32Array; dry: Float32Array; t: number }>) => onTapBlock(e.data.wet, e.data.dry, e.data.t);
   const mute = c.createGain();
   mute.gain.value = 0;
   tap.connect(mute).connect(c.destination);
@@ -407,7 +428,7 @@ async function makeCtx() {
  */
 const inputBus = "BroadcastChannel" in window ? new BroadcastChannel("guitar-tutor-input") : null;
 inputBus?.addEventListener("message", (e) => {
-  if (e.data !== "input-on" || !source) return;
+  if (e.data !== "input-on" || !inputOn()) return;
   closeInput();
   $("wv-status").textContent = "Вход выключен: его включили в другой вкладке приложения.";
 });
@@ -428,7 +449,50 @@ function resumeOnGesture(c: AudioContext) {
   for (const t of ["pointerdown", "keydown"]) window.addEventListener(t, go, true);
 }
 
+/** In the desktop app: the sound card through the native engine. */
+async function openNativeInput() {
+  const status = $("wv-status");
+  const start = $<HTMLButtonElement>("wv-start");
+  status.textContent = "Открываю звуковую карту…";
+  start.disabled = true;
+  try {
+    const c = await ensureCtx();
+    resumeOnGesture(c); // only for playing back takes
+    const r = await native!.open(settings.audio);
+    if (!r.ok) {
+      status.textContent = `Не удалось открыть звуковую карту: ${r.error}`;
+      start.disabled = false;
+      return;
+    }
+    nativeOn = true;
+    nativeSpeakers = /динамики|speakers/i.test(r.name.split(" → ").at(-1) ?? "");
+    // The guitar input is chosen when the card is opened.
+    inputMsg({ gain: 10 ** (settings.inGainDb / 20), gate: settings.gateOn, gateMarginDb: settings.gateMarginDb });
+    native!.onBlock = (dry, wet, t) => {
+      onInputBlock(dry);
+      onTapBlock(wet, dry, t);
+    };
+    native!.onChannels = (rep) => onChannels(rep);
+    inputSince = performance.now();
+    inputBus?.postMessage("input-on");
+    const lat = Math.round((native!.inLatency + native!.outLatency) * 1000);
+    status.textContent =
+      `Вход: ${r.name}, ${r.sampleRate / 1000} кГц, задержка ${lat} мс (нативный звук)` +
+      (r.sampleRate !== sr ? ` — внимание: частота карты не ${sr / 1000} кГц, поставьте ${sr / 1000} кГц в «Настройке Audio-MIDI»` : "");
+    start.textContent = "Выключить вход";
+    start.disabled = false;
+    if (!monitor) void startMonitor();
+    $<HTMLButtonElement>("wv-rec").disabled = false;
+    await fillDevices(settings.deviceId);
+  } catch (e) {
+    console.error(e);
+    status.textContent = `Не удалось включить вход: ${(e as Error).message}`;
+    start.disabled = false;
+  }
+}
+
 async function openInput() {
+  if (native) return openNativeInput();
   const status = $("wv-status");
   const start = $<HTMLButtonElement>("wv-start");
   status.textContent = "Жду разрешения на микрофон…";
@@ -474,7 +538,7 @@ async function openInput() {
     // The clean guitar goes to the recorder's second input, for the analysis.
     if (tap) node.connect(tap, 0, 1);
     // The effect chain always runs (the headphone switch only mutes it); recording taps its output.
-    if (monitor) {
+    if (monitor instanceof Monitor) {
       node.connect(monitor.input);
       routeTap(monitor.wet);
     } else {
@@ -509,6 +573,11 @@ async function openInput() {
  */
 function closeInput() {
   stopAll();
+  if (nativeOn) {
+    void native!.close();
+    native!.onBlock = native!.onChannels = null;
+    nativeOn = false;
+  }
   stream?.getTracks().forEach((t) => t.stop());
   source?.disconnect();
   if (node) {
@@ -563,7 +632,29 @@ function onChannels(r: ChannelReport) {
   }
 }
 
+/** The native engine's sound cards, by name; empty: the system's. */
+async function fillNativeDevices() {
+  const d = await native!.devices();
+  const opts = (list: string[], cur: string, def: string) => [
+    new Option(def, ""),
+    ...list.map((n) => {
+      const o = new Option(n, n);
+      o.selected = n === cur;
+      return o;
+    }),
+  ];
+  const inSel = $<HTMLSelectElement>("wv-device"), outSel = $<HTMLSelectElement>("mo-out");
+  const a = settings.audio;
+  inSel.replaceChildren(...opts(d.inputs, a.input, "Системный вход"));
+  outSel.replaceChildren(...opts(d.outputs, a.output, "Системный выход"));
+  inSel.value = d.inputs.includes(a.input) ? a.input : "";
+  outSel.value = d.outputs.includes(a.output) ? a.output : "";
+  inSel.disabled = outSel.disabled = false;
+  outSel.title = "";
+}
+
 async function fillDevices(currentId: string) {
+  if (native) return fillNativeDevices();
   const sel = $<HTMLSelectElement>("wv-device");
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
   sel.replaceChildren(
@@ -626,10 +717,12 @@ const ICON = {
 
 /** From a sound being scheduled to the player's answer to it arriving, as far as the browser knows, s. */
 function browserLatency() {
+  if (native) return native.inLatency + native.outLatency;
   return (ctx?.outputLatency || ctx?.baseLatency || 0) + inputLatency();
 }
 /** From the guitar to the recording, as far as the browser knows, s. */
-const inputLatency = () => (stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency ?? 0;
+const inputLatency = () =>
+  native ? native.inLatency : ((stream?.getAudioTracks()[0]?.getSettings() as { latency?: number } | undefined)?.latency ?? 0);
 
 /** The delay compensated for. */
 const latencyMs = () => (settings.latAuto ? browserLatency() * 1000 : (settings.latMs ?? Math.round(browserLatency() * 1000)));
@@ -637,20 +730,20 @@ const latencyMs = () => (settings.latAuto ? browserLatency() * 1000 : (settings.
 /** During the count-in the metronome plays the rhythm exercise's pattern too: twice in a 4/4 bar. */
 function countIn(at: number, startPos: number) {
   status("Отсчёт: запись начнётся через такт…");
-  const from = startPos - (at - ctx!.currentTime);
+  const from = startPos - (at - clockNow());
   if (rhythmEx()) {
     const step = eighth();
     for (let k = Math.ceil(from / step - 1e-6); k * step < startPos - 1e-6; k++)
       if (pattern()[((k % 4) + 4) % 4] === "x") metronomeNote(at + k * step - startPos);
   }
   const r = rec;
-  setTimeout(() => rec === r && r && status(`Запись: ${r.take.name}`), Math.max(0, (at - ctx!.currentTime) * 1000));
+  setTimeout(() => rec === r && r && status(`Запись: ${r.take.name}`), Math.max(0, (at - clockNow()) * 1000));
 }
 
 function setRecording(on: boolean) {
   if (on === recording) return;
   if (on) {
-    if (!ctx || !tl || !node) return;
+    if (!ctx || !tl || !inputOn()) return;
     stopPlay();
     // A new take starts at the marker (or the end); over existing audio it goes on a free lane, one with
     // nothing after the marker, since the take may grow without limit.
@@ -658,7 +751,7 @@ function setRecording(on: boolean) {
     const lane = tl.freeLane(pos, Infinity);
     const take = tl.newTake(`Дубль ${tl.takeCount + 1}`, new SampleStore(), new SampleStore());
     tl.checkpoint();
-    const now = ctx.currentTime;
+    const now = clockNow();
     const clicks = clicksToRecording();
     // To the metronome, a bar is counted in first and nothing is kept from it.
     const countIn = clicks ? (countInBeats() * 60) / settings.bpm : 0;
@@ -676,7 +769,7 @@ function setRecording(on: boolean) {
   recording = on;
   if (on) {
     pokeMetronome();
-    if (rec && rec.at > ctx!.currentTime + REC_LEAD_S) countIn(rec.at, rec.clip.pos / sr);
+    if (rec && rec.at > clockNow() + REC_LEAD_S) countIn(rec.at, rec.clip.pos / sr);
   }
   $("wv-rec").classList.toggle("on", on);
   $("wv-rec").setAttribute("aria-pressed", String(on));
@@ -1496,7 +1589,7 @@ over.addEventListener("pointermove", (e) => {
   if (over.hasPointerCapture(e.pointerId)) seekOverview(e);
 });
 
-$("wv-start").addEventListener("click", () => (source ? closeInput() : void openInput()));
+$("wv-start").addEventListener("click", () => (inputOn() ? closeInput() : void openInput()));
 $("wv-rec").addEventListener("click", () => setRecording(!recording));
 $("wv-stop").addEventListener("click", stopAll);
 $("wv-home").addEventListener("click", toStart);
@@ -1689,7 +1782,7 @@ $("wv-ingain-reset").addEventListener("click", () => {
 
 initMetronome({ audio: ensureCtx, bpm: () => settings.bpm, setBpm, running: () => {
   if (play) return { key: play, pos: playPos() ?? 0, playing: true, recording: false };
-  return rec && { key: rec, pos: rec.clip.pos / sr + (ctx!.currentTime - rec.at), playing: false, recording: true };
+  return rec && { key: rec, pos: rec.clip.pos / sr + (clockNow() - rec.at), playing: false, recording: true };
 } });
 initTuner({ inputOn: () => !!node, openInput: () => void openInput() });
 
@@ -1742,18 +1835,19 @@ async function startCalibration() {
   stopCalibration();
   const res = $("st-cal-res");
   $("st-cal-box").hidden = false;
-  if (!node || !ctx) {
+  if (!inputOn() || !ctx) {
     res.textContent = "Сначала включите аудиовход: калибровка слушает гитару.";
     return;
   }
   const c = ctx;
-  await c.resume();
+  if (!native) await c.resume();
   // The metronome would click off the calibration's beat.
   const metro = metronomeOn();
   stopMetronome();
-  const step = 60 / CAL_BPM, t0 = c.currentTime + 0.5;
+  const step = 60 / CAL_BPM, t0 = clockNow() + 0.5;
   const clicks = Array.from({ length: CAL_CLICKS }, (_, i) => t0 + i * step);
-  for (const [i, at] of clicks.entries()) {
+  if (native) native.tones(clicks.map((at, i) => ({ at, freq: i % 4 ? 1175 : 1760, peak: 0.7 })));
+  else for (const [i, at] of clicks.entries()) {
     const o = c.createOscillator(), g = c.createGain();
     o.frequency.value = i % 4 ? 1175 : 1760;
     g.gain.setValueAtTime(0, at);
@@ -1767,9 +1861,9 @@ async function startCalibration() {
     clicks,
     blocks: [],
     metro,
-    timer: window.setTimeout(finishCalibration, (clicks.at(-1)! - c.currentTime + step) * 1000),
+    timer: window.setTimeout(finishCalibration, (clicks.at(-1)! - clockNow() + step) * 1000),
     tick: window.setInterval(() => {
-      const k = cal ? cal.clicks.filter((t) => t <= c.currentTime).length : 0;
+      const k = cal ? cal.clicks.filter((t) => t <= clockNow()).length : 0;
       res.textContent = k <= CAL_SKIP ? `Разгон: щелчок ${k} из ${CAL_SKIP}, играйте вместе с ними…` : `Щелчок ${k} из ${CAL_CLICKS}…`;
     }, 100),
   };
@@ -1865,7 +1959,7 @@ function fillSettings() {
     : `Браузер сообщает ${Math.round(browserLatency() * 1000)} мс.`;
   $<HTMLInputElement>("st-target").disabled = !settings.autoInGain;
   $<HTMLInputElement>("st-gatemargin").disabled = !settings.gateOn;
-  node?.port.postMessage({ gate: settings.gateOn, gateMarginDb: settings.gateMarginDb });
+  inputMsg({ gate: settings.gateOn, gateMarginDb: settings.gateMarginDb });
   showNoise();
 }
 
@@ -1897,35 +1991,42 @@ const chanSel = $<HTMLSelectElement>("wv-chan");
 chanSel.value = String(settings.channel);
 chanSel.addEventListener("change", () => {
   settings.channel = chanSel.value === "auto" ? "auto" : (Number(chanSel.value) as 0 | 1);
+  settings.audio.channel = settings.channel === "auto" ? -1 : settings.channel;
   saveSettings();
-  node?.port.postMessage({ mode: settings.channel });
+  // The native engine opens just the chosen input.
+  if (native) {
+    if (inputOn()) void openInput();
+  } else inputMsg({ mode: settings.channel });
 });
 $("wv-device").addEventListener("change", (e) => {
-  settings.deviceId = (e.target as HTMLSelectElement).value;
+  if (native) settings.audio.input = (e.target as HTMLSelectElement).value;
+  else settings.deviceId = (e.target as HTMLSelectElement).value;
   saveSettings();
-  if (source) void openInput();
+  if (inputOn()) void openInput();
 });
 renderEditState();
 
 // ---------- monitoring (amp + distortion) ----------
 
-let monitor: Monitor | null = null;
-let monitorInit: Promise<Monitor | null> | null = null;
+let monitor: Monitor | NativeMonitor | null = null;
+let monitorInit: Promise<Monitor | NativeMonitor | null> | null = null;
 const moStatus = (text: string, busy = false) => {
   const el = $("mo-status");
   el.textContent = text;
   el.classList.toggle("busy", busy);
 };
 
-function ensureMonitor(): Promise<Monitor | null> {
+function ensureMonitor(): Promise<Monitor | NativeMonitor | null> {
   monitorInit ??= (async () => {
-    if (!source) await openInput();
-    if (!ctx || !source) return null;
+    if (!inputOn()) await openInput();
+    if (!ctx || !inputOn()) return null;
     try {
-      monitor = await Monitor.create(ctx, settings.mon, moStatus);
-      node?.connect(monitor.input);
-      routeTap(monitor.wet);
-      return monitor;
+      if (native) return (monitor = await NativeMonitor.create(ctx, settings.mon, moStatus));
+      const m = await Monitor.create(ctx, settings.mon, moStatus);
+      monitor = m;
+      node?.connect(m.input);
+      routeTap(m.wet);
+      return m;
     } catch (e) {
       console.error(e);
       moStatus(`Не удалось запустить усилитель: ${(e as Error).message}`);
@@ -1983,9 +2084,16 @@ async function startMonitor() {
   const m = await ensureMonitor();
   box.disabled = false;
   // Recording waits for the effect chain; if it failed, it records the plain input.
-  if (node) $<HTMLButtonElement>("wv-rec").disabled = false;
+  if (inputOn()) $<HTMLButtonElement>("wv-rec").disabled = false;
   if (!m) {
     box.checked = false;
+    return;
+  }
+  // Through the computer's speakers the guitar's sound would reach its microphone and howl: not by itself.
+  if (box.checked && nativeSpeakers && !speakersOk) {
+    box.checked = false;
+    m.setEnabled(false);
+    moStatus("Звук гитары в динамики компьютера не включён: микрофон услышит их, и начнётся завывание. Подключите наушники или включите «Звук в наушники» вручную.");
     return;
   }
   m.setEnabled(box.checked);
@@ -1995,6 +2103,8 @@ async function startMonitor() {
 $<HTMLInputElement>("mo-on").addEventListener("change", (e) => {
   const box = e.target as HTMLInputElement;
   settings.monOn = box.checked;
+  // Switched on by hand: the person knows what is playing where.
+  if (box.checked) speakersOk = true;
   saveSettings();
   if (!box.checked) {
     monitor?.setEnabled(false);
@@ -2032,8 +2142,14 @@ moFile.addEventListener("change", async () => {
 moFile.addEventListener("cancel", () => renderMonitorControls());
 
 $<HTMLSelectElement>("mo-out").addEventListener("change", (e) => {
-  settings.outId = (e.target as HTMLSelectElement).value;
+  if (native) settings.audio.output = (e.target as HTMLSelectElement).value;
+  else settings.outId = (e.target as HTMLSelectElement).value;
   saveSettings();
+  // The native engine opens input and output together.
+  if (native) {
+    if (inputOn()) void openInput();
+    return;
+  }
   void applySink();
 });
 $<HTMLInputElement>("mo-cab").addEventListener("change", (e) => {
@@ -3258,6 +3374,67 @@ function renderRhythmControls() {
   $("rh-tol-v").textContent = `±${settings.rhTolMs} мс`;
   $("rh-bpm").textContent = `${settings.bpm} BPM`;
 }
+
+// ---------- audio settings (desktop app) ----------
+
+const auDlg = $<HTMLDialogElement>("audio-setup");
+$("au-open").hidden = !native;
+
+/** Fills the audio settings from the engine: drivers, devices, and the open device's inputs, rates and buffers. */
+async function fillAudioSetup() {
+  const s = await native!.setup();
+  const sel = (id: string, items: [string, string][], value: string) => {
+    const el = $<HTMLSelectElement>(id);
+    el.replaceChildren(...items.map(([v, t]) => new Option(t, v)));
+    el.value = value;
+    el.disabled = items.length < 2;
+  };
+  sel("au-type", s.types.map((t) => [t, t]), s.type);
+  sel("au-in", s.inputs.map((n) => [n, n]), s.input);
+  sel("au-out", s.outputs.map((n) => [n, n]), s.output);
+  sel("au-ch", [["-1", "Авто: громкий из входов 1 и 2"], ...s.inputChannels.map((n, i): [string, string] => [String(i), `${i + 1}: ${n}`])], String(s.channel));
+  sel("au-rate", s.sampleRates.map((r) => [String(r), `${r / 1000} кГц`]), String(s.sampleRate));
+  // Each buffer: its length, and the input + output delay it would give. The driver's figures include the
+  // current buffer once each way; the rest of them stays as it is.
+  const rate = s.sampleRate || 48000;
+  const ms = (v: number) => (v * 1000).toFixed(1).replace(".", ",");
+  const fixed = s.inLatency + s.outLatency - (2 * s.bufferSize) / rate;
+  sel("au-buf", s.bufferSizes.map((b) => [String(b), `${b} сэмплов — ${ms(b / rate)} мс · вход + выход ${b === s.bufferSize ? "" : "≈ "}${Math.round((fixed + (2 * b) / rate) * 1000)} мс`]), String(s.bufferSize));
+  $("au-panel").hidden = !s.hasControlPanel;
+  $("au-info").textContent = s.open
+    ? `Буфер ${s.bufferSize} сэмплов = ${ms(s.bufferSize / rate)} мс. Задержка по данным драйвера: вход ${ms(s.inLatency)} мс + выход ${ms(s.outLatency)} мс = ${ms(s.inLatency + s.outLatency)} мс.` +
+      (s.sampleRate !== 48000 ? " Частота не 48 кГц: усилители будут звучать неверно." : "")
+    : "Звуковая карта не открыта.";
+}
+
+/** Reopens the card as the dialog now says, and shows what the driver actually gave. */
+async function applyAudioSetup(change: Partial<NativeConfig>) {
+  Object.assign(settings.audio, change);
+  if (change.channel !== undefined) settings.channel = change.channel < 0 ? "auto" : change.channel <= 1 ? (change.channel as 0 | 1) : settings.channel;
+  saveSettings();
+  await openNativeInput();
+  await fillAudioSetup();
+}
+
+$("au-open").addEventListener("click", async () => {
+  if (!inputOn()) await openInput();
+  await fillAudioSetup();
+  auDlg.showModal();
+});
+$("au-close").addEventListener("click", () => auDlg.close());
+// A new driver lists other devices: start from its defaults.
+$("au-type").addEventListener("change", (e) => void applyAudioSetup({ type: (e.target as HTMLSelectElement).value, input: "", output: "", channel: -1 }));
+$("au-in").addEventListener("change", (e) => void applyAudioSetup({ input: (e.target as HTMLSelectElement).value, channel: -1 }));
+$("au-out").addEventListener("change", (e) => void applyAudioSetup({ output: (e.target as HTMLSelectElement).value }));
+$("au-ch").addEventListener("change", (e) => void applyAudioSetup({ channel: Number((e.target as HTMLSelectElement).value) }));
+$("au-rate").addEventListener("change", (e) => void applyAudioSetup({ rate: Number((e.target as HTMLSelectElement).value) }));
+$("au-buf").addEventListener("change", (e) => void applyAudioSetup({ buffer: Number((e.target as HTMLSelectElement).value) }));
+$("au-panel").addEventListener("click", async () => {
+  if (!(await native!.panel())) return;
+  // Keep what the driver was set to there.
+  const now = await native!.setup();
+  await applyAudioSetup({ rate: now.sampleRate, buffer: now.bufferSize });
+});
 
 if (pmEx()) pmTone();
 applyExercise();

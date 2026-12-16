@@ -1,4 +1,6 @@
 // Metronome: clicks on the audio clock, straight to the output, so it never gets into a recording by itself.
+// In the desktop app the clicks are the native engine's, on its clock, to the sample.
+import { native } from "./native-audio";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -52,8 +54,15 @@ let lit = -1;
 let taps: number[] = [];
 
 const gainOf = (vol: number) => (vol / 100) ** 2;
+/** The clock clicks are scheduled on. */
+const clock = () => (native ? native.now() : ctx!.currentTime);
 
 function click(at: number, kind: "accent" | "beat" | "sub") {
+  if (native) {
+    const peak = kind === "accent" ? 0.9 : kind === "beat" ? 0.6 : 0.25;
+    native.tones([{ at, freq: kind === "accent" ? 1760 : kind === "beat" ? 1175 : 880, peak: peak * gainOf(settings.vol) }]);
+    return;
+  }
   const o = ctx!.createOscillator(), g = ctx!.createGain();
   o.frequency.value = kind === "accent" ? 1760 : kind === "beat" ? 1175 : 880;
   const peak = kind === "accent" ? 0.9 : kind === "beat" ? 0.6 : 0.25;
@@ -67,6 +76,13 @@ function click(at: number, kind: "accent" | "beat" | "sub") {
 
 /** A gain of its own for each run: cutting it off drops the queued clicks. */
 function newRun() {
+  if (native) {
+    native.cancelTones();
+    beat = sub = 0;
+    queue = [];
+    nextAt = native.now() + 0.06;
+    return;
+  }
   out?.disconnect();
   out = ctx!.createGain();
   out.gain.value = gainOf(settings.vol);
@@ -101,7 +117,7 @@ function followTransport(): boolean {
   const len = 60 / bpm;
   // Before a recording's start (its count-in) the position is negative, and so are the beats.
   const k = Math.ceil((run.pos - 0.02) / len - 1e-6);
-  nextAt = ctx!.currentTime + Math.max(0, k * len - run.pos);
+  nextAt = clock() + Math.max(0, k * len - run.pos);
   beat = ((k % settings.beats) + settings.beats) % settings.beats;
   return true;
 }
@@ -110,9 +126,9 @@ function followTransport(): boolean {
 export const clicksToRecording = () => timer !== 0 && (settings.always || settings.onRec);
 
 function schedule() {
-  if (!ctx) return;
+  if (!ctx && !native) return;
   if (!followTransport()) return;
-  const now = ctx.currentTime;
+  const now = clock();
   const ahead = now + (document.hidden ? AHEAD_HIDDEN_S : AHEAD_S);
   // Timers held up for long (a sleeping laptop): skip what was missed instead of firing it all at once.
   if (nextAt < now - 0.2) nextAt = now + 0.05;
@@ -134,8 +150,9 @@ async function start() {
   if (timer || starting) return;
   starting = true;
   try {
+    // The native engine plays the clicks itself; the page's audio context may wait for a first click.
     ctx = await host.audio();
-    await ctx.resume();
+    if (!native) await ctx.resume();
   } catch (e) {
     console.error(e);
     return;
@@ -171,6 +188,10 @@ export const startMetronome = start;
 export const countInBeats = () => settings.beats;
 /** A note of a rhythm pattern, played by the metronome at an audio-clock time: lower and woodier than its clicks. */
 export function metronomeNote(at: number) {
+  if (native) {
+    native.tones([{ at, freq: 330, freqEnd: 160, sweep: 0.08, attack: 0.002, decay: 0.12, stop: 0.13, peak: gainOf(settings.vol), wave: "triangle" }]);
+    return;
+  }
   if (!ctx || !out) return;
   const o = ctx.createOscillator(), g = ctx.createGain();
   o.type = "triangle";
@@ -193,7 +214,7 @@ function light() {
     return;
   }
   // When it is heard, not when it is handed to the output.
-  const now = ctx.currentTime - (ctx.outputLatency || 0);
+  const now = native ? native.now() - native.outLatency : ctx.currentTime - (ctx.outputLatency || 0);
   while (queue.length && queue[0].at <= now) lit = queue.shift()!.beat;
   for (let i = 0; i < dots.length; i++) dots[i].classList.toggle("on", i === lit);
   requestAnimationFrame(light);
