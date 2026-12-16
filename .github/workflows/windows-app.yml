@@ -43,7 +43,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          cmake -S native -B native/build -G "Visual Studio 17 2022" -A x64 \
+          cmake -S native -B native/build -A x64 \
             -DJUCE_WEBVIEW2_PACKAGE_LOCATION="$(cygpath -m "$RUNNER_TEMP/webview2")" \
             -DASIO_SDK_DIR="$ASIO_SDK_DIR"
           cmake --build native/build --config Release --parallel
