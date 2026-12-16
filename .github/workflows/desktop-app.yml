@@ -80,6 +80,16 @@ jobs:
           cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
           cmake --build native/build --parallel "$(nproc)"
           mkdir -p out && tar -C native/build/GuitarTutor_artefacts/Release -czf out/GuitarTutor-linux.tar.gz .
+      - name: Smoke test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # A virtual screen, and if the runner allows, a virtual ALSA loopback card; no sound out either way.
+          sudo apt-get install -yq xvfb
+          sudo apt-get install -yq "linux-modules-extra-$(uname -r)" && sudo modprobe snd-aloop || echo "no ALSA loopback"
+          export GT_MUTE=1 GT_DEV_SCRIPT="$PWD/native/tests/smoke.js" GT_LOG_FILE="$PWD/smoke.log"
+          timeout 40 xvfb-run -a "native/build/GuitarTutor_artefacts/Release/Guitar Tutor" || true
+          cat smoke.log
+          grep -q "SMOKE DONE" smoke.log
 
       - uses: actions/upload-artifact@v4
         with:
