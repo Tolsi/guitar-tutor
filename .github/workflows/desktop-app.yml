@@ -62,6 +62,10 @@ jobs:
           brew list ninja >/dev/null 2>&1 || brew install ninja
           cmake -S native -B native/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           cmake --build native/build --parallel "$(sysctl -n hw.ncpu)"
+          # Sign the whole bundle ad hoc (no Apple certificate): the linker signs only the executable, and macOS
+          # calls a bundle with unsealed resources damaged.
+          codesign --force --deep --sign - "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app"
+          codesign --verify --deep --strict "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app"
           mkdir -p out
           # A zip made by ditto keeps the bundle's symlinks and permissions.
           ditto -c -k --keepParent "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app" out/GuitarTutor-macos.zip
