@@ -469,6 +469,7 @@ kbd {
 .pm-hint:empty { display: none; }
 .pm-limits { display: flex; flex-wrap: wrap; gap: 12px 32px; }
 .pm-note span.pm-bad { color: var(--bad); }
+.au-warn { color: var(--warn); }
 .lat-cal { display: grid; gap: 8px; }
 .lat-cal-box { display: grid; gap: 8px; }
 .rh-controls { display: grid; gap: 12px; }

@@ -3419,11 +3419,30 @@ async function fillAudioSetup() {
   // ASIO: one device is both the input and the output.
   $("au-out-row").hidden = !s.separate;
   $("au-in-label").textContent = s.separate ? "Устройство входа" : "Устройство";
+  // Two devices run on two clocks that drift apart: after a while the sound breaks up.
+  const twoDevices = s.open && s.separate && !!s.input && !!s.output && s.input !== s.output;
+  $("au-warn").hidden = !twoDevices;
+  $("au-warn").textContent = twoDevices
+    ? `Вход и выход — разные устройства («${s.input}» и «${s.output}»). У каждого свои часы, они понемногу расходятся, и через какое-то время звук может начать хрипеть и дребезжать. Лучше взять одно устройство и для входа, и для выхода (звуковую карту с выходом на наушники)` +
+      (navigator.platform.startsWith("Mac") ? " или собрать из двух агрегатное устройство с коррекцией дрейфа в «Настройке Audio-MIDI»." : ".")
+    : "";
+  void showAudioLoad();
   $("au-info").textContent = s.open
     ? `Буфер ${s.bufferSize} сэмплов = ${ms(s.bufferSize / rate)} мс. Задержка по данным драйвера: вход ${ms(s.inLatency)} мс + выход ${ms(s.outLatency)} мс = ${ms(s.inLatency + s.outLatency)} мс.` +
       (s.sampleRate !== 48000 ? " Частота не 48 кГц: усилители будут звучать неверно." : "")
     : "Звуковая карта не открыта.";
 }
+
+/** The sound thread's load and the driver's dropout count, refreshed while the dialog is open. */
+async function showAudioLoad() {
+  const s = await native!.setup();
+  const pct = Math.round(s.cpu * 100);
+  $("au-load").textContent = s.open
+    ? `Нагрузка звукового потока: ${pct}%` + (s.xruns >= 0 ? ` · сбоев с открытия карты: ${s.xruns}` : "") +
+      (pct > 70 || s.xruns > 0 ? " — если звук трещит, увеличьте буфер" : "")
+    : "";
+}
+let auTimer = 0;
 
 /** Reopens the card as the dialog now says, and shows what the driver actually gave. */
 async function applyAudioSetup(change: Partial<NativeConfig>) {
@@ -3438,8 +3457,11 @@ $("au-open").addEventListener("click", async () => {
   if (!inputOn()) await openInput();
   await fillAudioSetup();
   auDlg.showModal();
+  clearInterval(auTimer);
+  auTimer = window.setInterval(() => void showAudioLoad(), 1000);
 });
 $("au-close").addEventListener("click", () => auDlg.close());
+auDlg.addEventListener("close", () => clearInterval(auTimer));
 // A new driver lists other devices: start from its defaults.
 $("au-type").addEventListener("change", (e) => void applyAudioSetup({ type: (e.target as HTMLSelectElement).value, input: "", output: "", channel: -1 }));
 $("au-in").addEventListener("change", (e) => void applyAudioSetup({ input: (e.target as HTMLSelectElement).value, channel: -1 }));
