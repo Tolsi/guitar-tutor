@@ -91,6 +91,11 @@ export interface PmNote {
   attack: number | null;
   /** Sample indices (in the take) of the pick touching the string and of the note sounding. */
   touchAt: number | null;
+  /**
+   * The pick touching the string right before the note sounds (sample index). touchAt may go further back, to
+   * where the pick first landed on the strings and rested; the beat is struck here, so rhythm goes by this one.
+   */
+  strikeAt: number | null;
   soundAt: number | null;
   /** Seconds between two pick hits when the string was struck twice; null for a clean single attack. */
   doubleGap: number | null;
@@ -343,6 +348,7 @@ export class PmAnalyzer {
       pitchClarity: null,
       attack: null,
       touchAt: null,
+      strikeAt: null,
       soundAt: null,
       doubleGap: null,
       lead: null,
@@ -700,6 +706,7 @@ export class PmAnalyzer {
       touch = t;
     }
     n.touchAt = from + touch * B;
+    n.strikeAt = n.touchAt;
     n.soundAt = from + sound * B;
     return ((sound - touch) * B) / this.sr;
   }

@@ -2262,7 +2262,7 @@ function findRhythm() {
   const step = eighth();
   const clips = tl.clips.map((c) => {
     const ns = c.take.pm.notes;
-    return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}:${ns.at(-1)?.touchAt}`;
+    return `${c.take.id}:${c.pos}:${c.from}:${c.to}:${ns.length}:${ns.at(-1)?.soundAt}:${ns.at(-1)?.strikeAt}`;
   });
   const key = `${clips}|${settings.onsetAt}|${step}|${pattern()}|${settings.rhTolMs}|${recording ? Math.floor(head() / step) : ""}`;
   if (key === rhKey) return;
@@ -2272,7 +2272,7 @@ function findRhythm() {
     for (const n of c.take.pm.notes)
       // The pick touching the string, if that is the start chosen and it is measured yet; else the sound.
       if (n.start >= c.from && n.start < c.to)
-        starts.push({ t: (c.pos + ((settings.onsetAt === "touch" ? n.touchAt : null) ?? n.soundAt ?? n.start) - c.from) / sr, n });
+        starts.push({ t: (c.pos + ((settings.onsetAt === "touch" ? n.strikeAt : null) ?? n.soundAt ?? n.start) - c.from) / sr, n });
   starts.sort((a, b) => a.t - b.t);
   // While recording, an eighth is missed once it has passed; afterwards, none after the last note.
   const until = recording ? head() : (starts.at(-1)?.t ?? 0) + step / 2;
