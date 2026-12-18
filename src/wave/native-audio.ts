@@ -99,6 +99,9 @@ export interface NativeSetup {
   hasControlPanel: boolean;
   /** Inputs and outputs are chosen apart; not so with ASIO, where one device is both. */
   separate: boolean;
+  /** Share of each buffer's time the processing takes, 0..1; dropouts the driver counted (-1: unknown). */
+  cpu: number;
+  xruns: number;
   inLatency: number;
   outLatency: number;
   open: boolean;

@@ -119,6 +119,17 @@ jobs:
             grep -q "LOOP DONE" loop.log
           done
 
+      - name: Denormals check (macOS, informational)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          for mode in 1 0; do
+            rm -f den.log
+            GT_DENORMALS=$mode GT_DEV_SCRIPT="$PWD/native/tests/denormals.js" GT_LOG_FILE="$PWD/den.log" "native/build/GuitarTutor_artefacts/Release/Guitar Tutor.app/Contents/MacOS/Guitar Tutor" &
+            sleep 85; kill %1 || true; sleep 2
+            echo "---- GT_DENORMALS=$mode"; grep "\[denorm\]" den.log
+          done
+
       - name: Loopback test (Windows, VB-CABLE)
         if: runner.os == 'Windows'
         shell: pwsh

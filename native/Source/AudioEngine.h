@@ -52,6 +52,8 @@ public:
         int bufferSize = 0, channel = -1;
         bool hasControlPanel = false;
         bool separate = true;          // inputs and outputs are chosen apart (not so with ASIO)
+        double cpu = 0;                // share of each buffer's time the processing takes, 0..1
+        int xruns = -1;                // dropouts the driver counted since the device opened (-1: unknown)
     };
     Setup setup();
     /** The driver's own settings window (ASIO). */

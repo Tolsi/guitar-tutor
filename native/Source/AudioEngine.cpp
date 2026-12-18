@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <optional>
 
 namespace
 {
@@ -161,6 +162,8 @@ AudioEngine::Setup AudioEngine::setup()
         s.sampleRate = d->getCurrentSampleRate();
         s.bufferSize = d->getCurrentBufferSizeSamples();
         s.hasControlPanel = d->hasControlPanel();
+        s.xruns = d->getXRunCount();
+        s.cpu = deviceManager.getCpuUsage();
     }
     return s;
 }
@@ -532,6 +535,12 @@ void AudioEngine::renderTones (float* out, int n)
 void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, int numIn, float* const* outputs, int numOut,
                                                     int n, const juce::AudioIODeviceCallbackContext&)
 {
+    // Decaying filters and the amp would otherwise run into denormal numbers once the gate closes, which take
+    // the CPU many times longer: at small buffers the sound then breaks up until the device is reopened.
+    // GT_DENORMALS=1 leaves them be, to compare.
+    static const bool keepDenormals = juce::SystemStats::getEnvironmentVariable ("GT_DENORMALS", {}) == "1";
+    std::optional<juce::ScopedNoDenormals> noDenormals;
+    if (! keepDenormals) noDenormals.emplace();
     if ((size_t) n > dryBuf.size())
     {
         for (int o = 0; o < numOut; ++o) if (outputs[o]) juce::FloatVectorOperations::clear (outputs[o], n);
