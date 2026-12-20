@@ -627,6 +627,11 @@ function onChannels(r: ChannelReport) {
   noiseDb = r.floorDb;
   showNoise();
   const sel = $<HTMLSelectElement>("wv-chan");
+  // The app's list is the card's inputs; only the automatic choice reports which one it took.
+  if (native) {
+    if (settings.audio.channel < 0 && sel.options.length > 2) sel.options[0].textContent = `Авто: громкий из 1 и 2 (сейчас ${r.sel + 1})`;
+    return;
+  }
   sel.disabled = r.channels < 2;
   const auto = sel.options[0];
   auto.textContent = r.channels < 2 ? "Один канал" : `Авто (сейчас ${r.sel + 1})`;
@@ -657,6 +662,23 @@ async function fillNativeDevices() {
   outSel.value = d.outputs.includes(a.output) ? a.output : "";
   inSel.disabled = outSel.disabled = false;
   outSel.title = "";
+  await fillNativeChannels();
+}
+
+/**
+ * The app opens one input of the card or two to pick the louder: every input of the card is offered, by its
+ * name (an aggregate device can put the guitar at input 67).
+ */
+async function fillNativeChannels() {
+  const s = await native!.setup();
+  const sel = $<HTMLSelectElement>("wv-chan");
+  const names = s.inputChannels;
+  sel.replaceChildren(
+    new Option(names.length > 1 ? "Авто: громкий из 1 и 2" : "Один канал", "auto"),
+    ...names.map((n, i) => new Option(`${i + 1}: ${n}`, String(i))),
+  );
+  sel.value = settings.audio.channel >= 0 && settings.audio.channel < names.length ? String(settings.audio.channel) : "auto";
+  sel.disabled = names.length < 2;
 }
 
 async function fillDevices(currentId: string) {
@@ -2013,6 +2035,12 @@ $("wv-live").addEventListener("click", () => {
 const chanSel = $<HTMLSelectElement>("wv-chan");
 chanSel.value = String(settings.channel);
 chanSel.addEventListener("change", () => {
+  if (native) {
+    settings.audio.channel = chanSel.value === "auto" ? -1 : Number(chanSel.value);
+    saveSettings();
+    if (inputOn()) void openInput();
+    return;
+  }
   settings.channel = chanSel.value === "auto" ? "auto" : (Number(chanSel.value) as 0 | 1);
   settings.audio.channel = settings.channel === "auto" ? -1 : settings.channel;
   saveSettings();
