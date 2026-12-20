@@ -279,5 +279,20 @@ class NativeAudio {
 /** The native engine, inside the desktop app; null in a browser. */
 export const native = J ? new NativeAudio() : null;
 
+/** The app cannot download what the page made: a "Save as" dialog, then the file in parts. "" if cancelled. */
+export async function nativeSave(name: string, blob: Blob): Promise<string> {
+  const { path } = await call<{ path: string }>("saveAs", name);
+  if (!path) return "";
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const CHUNK = 3 << 20; // a multiple of 3: each part is whole base64
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    const part = bytes.subarray(i, i + CHUNK);
+    let s = "";
+    for (let j = 0; j < part.length; j += 0x8000) s += String.fromCharCode(...part.subarray(j, j + 0x8000));
+    if (!(await call<boolean>("saveChunk", btoa(s)))) throw new Error("не удалось записать файл");
+  }
+  return path;
+}
+
 // For the development hook's scripts.
 if (native) (window as unknown as { __gtNative: NativeAudio }).__gtNative = native;

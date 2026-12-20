@@ -28,6 +28,9 @@ private:
     std::unique_ptr<juce::WebBrowserComponent> browser;
     std::vector<AudioEngine::Block> blocks;
     int ticks = 0;
+    /** "Save as": the dialog, and the one file the page may then write, chosen by the person in it. */
+    std::unique_ptr<juce::FileChooser> chooser;
+    juce::File saveTarget;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

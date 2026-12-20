@@ -190,6 +190,29 @@ juce::WebBrowserComponent::Options MainComponent::options()
             logLine ("[page " + arg (a, 0).toString() + "] " + arg (a, 1).toString());
             done ({});
         })
+        // A web view cannot download a file the page made: the page asks where to save it, then sends it in parts.
+        .withNativeFunction ("saveAs", [this, arg] (Args a, Completion done)
+        {
+            const auto name = juce::File::createLegalFileName (arg (a, 0).toString());
+            const auto start = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Downloads").getChildFile (name);
+            chooser = std::make_unique<juce::FileChooser> ("Сохранить", start, "*." + start.getFileExtension().trimCharactersAtStart ("."));
+            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [this, done] (const juce::FileChooser& fc)
+                                  {
+                                      const auto f = fc.getResult();
+                                      saveTarget = f;
+                                      if (f != juce::File()) f.replaceWithData (nullptr, 0);
+                                      done (obj ({ { "path", f == juce::File() ? juce::String() : f.getFullPathName() } }));
+                                  });
+        })
+        .withNativeFunction ("saveChunk", [this, arg] (Args a, Completion done)
+        {
+            juce::MemoryOutputStream bytes;
+            const bool ok = saveTarget != juce::File() && juce::Base64::convertFromBase64 (bytes, arg (a, 0).toString())
+                            && saveTarget.appendData (bytes.getData(), bytes.getDataSize());
+            done (ok);
+        })
         .withNativeFunction ("tonesCancel", [this] (Args, Completion done)
         {
             engine.cancelTones();

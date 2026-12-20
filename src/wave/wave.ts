@@ -3,7 +3,7 @@ import { SampleStore } from "./store";
 import type { ChannelMode } from "./capture-worklet";
 import { PM_LIMITS_MS, checkPitches, isPalmMuted, noteOf, pmLimitFor, stringOf, type PitchCheck, type PmNote } from "./pm";
 import { AMPS, MONITOR_DEFAULTS, Monitor, NativeMonitor, type DistType, type MonitorSettings } from "./monitor";
-import { NATIVE_DEFAULTS, native, type NativeConfig } from "./native-audio";
+import { NATIVE_DEFAULTS, native, nativeSave, type NativeConfig } from "./native-audio";
 import { BPM_MAX, BPM_MIN, clicksToRecording, countInBeats, initMetronome, metronomeNote, metronomeOn, pokeMetronome, showMetronomeBpm, startMetronome, stopMetronome, toggleMetronome } from "./metronome";
 import { PATTERNS, judgeRhythm, slotName, type RhythmHit } from "./rhythm";
 import { findExtra, type Extra } from "./extra";
@@ -946,10 +946,18 @@ function saveWav(part: boolean) {
   const a = part && selection ? selection.a : 0;
   const b = part && selection ? selection.b : total();
   const blob = encodeWav(tl.render(a * sr, b * sr), sr);
+  const name = `guitar_${fileStamp()}${part ? "_fragment" : ""}.wav`;
+  if (native) {
+    nativeSave(name, blob).then(
+      (path) => path && status(`Сохранено: ${path} (${fmtSpan(b - a)}, WAV 24 бит, ${sr / 1000} кГц).`),
+      (e: Error) => status(`Не удалось сохранить: ${e.message}`),
+    );
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `guitar_${fileStamp()}${part ? "_fragment" : ""}.wav`;
+  link.download = name;
   document.body.append(link);
   link.click();
   link.remove();
