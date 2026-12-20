@@ -3414,7 +3414,8 @@ async function fillAudioSetup() {
   const rate = s.sampleRate || 48000;
   const ms = (v: number) => (v * 1000).toFixed(1).replace(".", ",");
   const fixed = s.inLatency + s.outLatency - (2 * s.bufferSize) / rate;
-  sel("au-buf", s.bufferSizes.map((b) => [String(b), `${b} сэмплов — ${ms(b / rate)} мс · вход + выход ${b === s.bufferSize ? "" : "≈ "}${Math.round((fixed + (2 * b) / rate) * 1000)} мс`]), String(s.bufferSize));
+  // Below 64 samples (1.3 ms at 48 kHz) any hiccup of the system misses a buffer: the sound crackles now and then.
+  sel("au-buf", s.bufferSizes.map((b) => [String(b), `${b} сэмплов — ${ms(b / rate)} мс · вход + выход ${b === s.bufferSize ? "" : "≈ "}${Math.round((fixed + (2 * b) / rate) * 1000)} мс${b * 48000 < 64 * rate ? " · может трещать" : ""}`]), String(s.bufferSize));
   $("au-panel").hidden = !s.hasControlPanel;
   // ASIO: one device is both the input and the output.
   $("au-out-row").hidden = !s.separate;
