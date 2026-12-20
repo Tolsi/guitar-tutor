@@ -593,6 +593,18 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     ++tCalls;
 }
 
+int AudioEngine::xrunCount() const
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    return d ? d->getXRunCount() : -1;
+}
+
+void AudioEngine::reopen()
+{
+    deviceManager.closeAudioDevice();
+    deviceManager.restartLastAudioDevice();
+}
+
 AudioEngine::Timing AudioEngine::takeTiming()
 {
     Timing t;

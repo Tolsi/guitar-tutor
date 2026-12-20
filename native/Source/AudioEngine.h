@@ -60,6 +60,10 @@ public:
      * buffer's own length; how many came near it (over 80%) or late (over 150%). For the dropout log. */
     struct Timing { double maxMs = 0, maxGapMs = 0, budgetMs = 0; int over = 0, late = 0; int64_t calls = 0; };
     Timing takeTiming();
+    /** Dropouts the driver counted since the device opened (-1: unknown). */
+    int xrunCount() const;
+    /** Closes and reopens the device as it was. */
+    void reopen();
     /** The driver's own settings window (ASIO). */
     bool showControlPanel();
     void close();

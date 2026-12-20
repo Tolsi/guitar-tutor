@@ -28,6 +28,9 @@ private:
     std::unique_ptr<juce::WebBrowserComponent> browser;
     std::vector<AudioEngine::Block> blocks;
     int ticks = 0;
+    /** Dropouts seen so far, and when the device was last reopened after one (ms). */
+    int seenXruns = 0;
+    juce::uint32 reopenedAt = 0;
     /** "Save as": the dialog, and the one file the page may then write, chosen by the person in it. */
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File saveTarget;

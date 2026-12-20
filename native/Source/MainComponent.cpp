@@ -252,6 +252,23 @@ void MainComponent::timerCallback()
             list.add (obj ({ { "t", b.t }, { "dry", base64 (b.dry.data(), AudioEngine::blockSize) }, { "wet", base64 (b.wet.data(), AudioEngine::blockSize) } }));
         browser->emitEventIfBrowserIsVisible ("audio", obj ({ { "now", engine.now() }, { "blocks", list } }));
     }
+    // After a dropout the sound can go on crackling until the device is reopened (seen with the input and the
+    // output on two devices: each dropout shifts how the two line up). Reopen it, at most once in 10 s.
+    if (ticks % 33 == 0 && engine.isOpen())
+    {
+        const int x = engine.xrunCount();
+        const auto now = juce::Time::getMillisecondCounter();
+        // A dropout within 10 s of the last reopening waits for them to pass.
+        if (x > seenXruns && now - reopenedAt > 10000)
+        {
+            reopenedAt = now;
+            engine.reopen();
+            static const auto log = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/GuitarTutor-audio.log");
+            log.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S") + " dropout: device reopened\n");
+            seenXruns = 0;
+        }
+        else if (x <= seenXruns) seenXruns = std::max (x, 0);
+    }
     // Every 5 s, the sound thread's timing and the driver's dropouts to ~/Library/Logs/GuitarTutor-audio.log.
     if (ticks % 333 == 0 && engine.isOpen())
     {
