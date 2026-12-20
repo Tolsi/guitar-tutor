@@ -56,6 +56,10 @@ public:
         int xruns = -1;                // dropouts the driver counted since the device opened (-1: unknown)
     };
     Setup setup();
+    /** Since the last call: the longest processing of a buffer and the longest wait between two, against the
+     * buffer's own length; how many came near it (over 80%) or late (over 150%). For the dropout log. */
+    struct Timing { double maxMs = 0, maxGapMs = 0, budgetMs = 0; int over = 0, late = 0; int64_t calls = 0; };
+    Timing takeTiming();
     /** The driver's own settings window (ASIO). */
     bool showControlPanel();
     void close();
@@ -127,6 +131,9 @@ private:
     juce::AudioDeviceManager deviceManager;
     std::atomic<double> sr { 48000 };
     std::atomic<int64_t> counter { 0 };
+    std::atomic<double> tMax { 0 }, tMaxGap { 0 }, tBudget { 0 };
+    std::atomic<int> tOver { 0 }, tLate { 0 };
+    std::atomic<int64_t> tCalls { 0 }, tLastStart { 0 };
     int maxBlock = 512;
 
     // input

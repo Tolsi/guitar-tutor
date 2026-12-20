@@ -538,6 +538,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     // Decaying filters and the amp would otherwise run into denormal numbers once the gate closes, which take
     // the CPU many times longer: at small buffers the sound then breaks up until the device is reopened.
     // GT_DENORMALS=1 leaves them be, to compare.
+    const auto startTicks = juce::Time::getHighResolutionTicks();
     static const bool keepDenormals = juce::SystemStats::getEnvironmentVariable ("GT_DENORMALS", {}) == "1";
     std::optional<juce::ScopedNoDenormals> noDenormals;
     if (! keepDenormals) noDenormals.emplace();
@@ -577,4 +578,29 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
         }
     }
     counter += n;
+
+    // Timing for the dropout log: how long this buffer took, and how long since the one before.
+    const double budget = 1000.0 * n / sr.load();
+    const auto endTicks = juce::Time::getHighResolutionTicks();
+    const double took = 1000.0 * juce::Time::highResolutionTicksToSeconds (endTicks - startTicks);
+    const auto prev = tLastStart.exchange (startTicks);
+    const double gap = prev ? 1000.0 * juce::Time::highResolutionTicksToSeconds (startTicks - prev) : 0.0;
+    if (took > tMax.load()) tMax = took;
+    if (gap > tMaxGap.load()) tMaxGap = gap;
+    if (took > 0.8 * budget) ++tOver;
+    if (gap > 1.5 * budget) ++tLate;
+    tBudget = budget;
+    ++tCalls;
+}
+
+AudioEngine::Timing AudioEngine::takeTiming()
+{
+    Timing t;
+    t.maxMs = tMax.exchange (0);
+    t.maxGapMs = tMaxGap.exchange (0);
+    t.budgetMs = tBudget.load();
+    t.over = tOver.exchange (0);
+    t.late = tLate.exchange (0);
+    t.calls = tCalls.exchange (0);
+    return t;
 }

@@ -252,6 +252,18 @@ void MainComponent::timerCallback()
             list.add (obj ({ { "t", b.t }, { "dry", base64 (b.dry.data(), AudioEngine::blockSize) }, { "wet", base64 (b.wet.data(), AudioEngine::blockSize) } }));
         browser->emitEventIfBrowserIsVisible ("audio", obj ({ { "now", engine.now() }, { "blocks", list } }));
     }
+    // Every 5 s, the sound thread's timing and the driver's dropouts to ~/Library/Logs/GuitarTutor-audio.log.
+    if (ticks % 333 == 0 && engine.isOpen())
+    {
+        const auto t = engine.takeTiming();
+        const auto s = engine.setup();
+        static const auto log = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/GuitarTutor-audio.log");
+        if (log.getSize() > 20 * 1024 * 1024) log.deleteFile();
+        log.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S")
+                        + juce::String::formatted (" buf %d rate %.0f budget %.2fms calls %lld | max %.3fms over80%% %d | maxgap %.2fms late %d | cpu %.0f%% xruns %d | ",
+                                                   s.bufferSize, s.sampleRate, t.budgetMs, (long long) t.calls, t.maxMs, t.over, t.maxGapMs, t.late, s.cpu * 100, s.xruns)
+                        + engine.deviceName() + "\n");
+    }
     if (++ticks % 7 == 0 && engine.isOpen())
     {
         const auto r = engine.channelReport();
