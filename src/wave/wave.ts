@@ -3444,6 +3444,18 @@ async function fillAudioSetup() {
   sel("au-in", s.inputs.map((n) => [n, n]), s.input);
   sel("au-out", s.outputs.map((n) => [n, n]), s.output);
   sel("au-ch", [["-1", "Авто: громкий из входов 1 и 2"], ...s.inputChannels.map((n, i): [string, string] => [String(i), `${i + 1}: ${n}`])], String(s.channel));
+  // Outputs by pairs, with their names; an aggregate device can put the headphones past BlackHole's 64.
+  const outs = s.outputChannels;
+  const pair = (k: number) => `${k + 1}${outs[k + 1] ? `–${k + 2}` : ""}: ${outs[k]}${outs[k + 1] ? ` / ${outs[k + 1]}` : ""}`;
+  sel(
+    "au-outch",
+    [
+      ["-1", outs.length ? pair(0) : "1–2"],
+      ...outs.flatMap((_, k): [string, string][] => (k > 0 && k % 2 === 0 ? [[String(k), pair(k)]] : [])),
+      ...(outs.length > 2 ? [["-2", `Все выходы (${outs.length})`] as [string, string]] : []),
+    ],
+    String(s.outChannel),
+  );
   sel("au-rate", s.sampleRates.map((r) => [String(r), `${r / 1000} кГц`]), String(s.sampleRate));
   // Each buffer: its length, and the input + output delay it would give. The driver's figures include the
   // current buffer once each way; the rest of them stays as it is.
@@ -3504,6 +3516,7 @@ $("au-type").addEventListener("change", (e) => void applyAudioSetup({ type: (e.t
 $("au-in").addEventListener("change", (e) => void applyAudioSetup({ input: (e.target as HTMLSelectElement).value, channel: -1 }));
 $("au-out").addEventListener("change", (e) => void applyAudioSetup({ output: (e.target as HTMLSelectElement).value }));
 $("au-ch").addEventListener("change", (e) => void applyAudioSetup({ channel: Number((e.target as HTMLSelectElement).value) }));
+$("au-outch").addEventListener("change", (e) => void applyAudioSetup({ outChannel: Number((e.target as HTMLSelectElement).value) }));
 $("au-rate").addEventListener("change", (e) => void applyAudioSetup({ rate: Number((e.target as HTMLSelectElement).value) }));
 $("au-buf").addEventListener("change", (e) => void applyAudioSetup({ buffer: Number((e.target as HTMLSelectElement).value) }));
 $("au-panel").addEventListener("click", async () => {

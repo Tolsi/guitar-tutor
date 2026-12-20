@@ -99,6 +99,7 @@ juce::WebBrowserComponent::Options MainComponent::options()
             c.sampleRate = (double) o.getProperty ("sampleRate", 48000.0);
             c.bufferSize = (int) o.getProperty ("bufferSize", 128);
             c.channel = (int) o.getProperty ("channel", -1);
+            c.outChannel = (int) o.getProperty ("outChannel", -1);
             const auto err = engine.open (c);
             done (obj ({ { "ok", err.isEmpty() }, { "error", err }, { "sampleRate", engine.sampleRate() }, { "name", engine.deviceName() },
                          { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() }, { "now", engine.now() } }));
@@ -111,6 +112,7 @@ juce::WebBrowserComponent::Options MainComponent::options()
             for (auto b : s.bufferSizes) sizes.add (b);
             done (obj ({ { "types", toArray (s.types) }, { "type", s.type }, { "inputs", toArray (s.inputs) }, { "outputs", toArray (s.outputs) },
                          { "input", s.input }, { "output", s.output }, { "inputChannels", toArray (s.inputChannels) }, { "channel", s.channel },
+                         { "outputChannels", toArray (s.outputChannels) }, { "outChannel", s.outChannel },
                          { "sampleRates", rates }, { "bufferSizes", sizes }, { "sampleRate", s.sampleRate }, { "bufferSize", s.bufferSize },
                          { "hasControlPanel", s.hasControlPanel }, { "separate", s.separate }, { "cpu", s.cpu }, { "xruns", s.xruns }, { "inLatency", engine.inputLatency() }, { "outLatency", engine.outputLatency() },
                          { "open", engine.isOpen() } }));
@@ -279,7 +281,7 @@ void MainComponent::timerCallback()
         log.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S")
                         + juce::String::formatted (" buf %d rate %.0f budget %.2fms calls %lld | max %.3fms over80%% %d | maxgap %.2fms late %d | cpu %.0f%% xruns %d | ",
                                                    s.bufferSize, s.sampleRate, t.budgetMs, (long long) t.calls, t.maxMs, t.over, t.maxGapMs, t.late, s.cpu * 100, s.xruns)
-                        + engine.deviceName() + "\n");
+                        + engine.deviceName() + " | " + engine.activeChannels() + "\n");
     }
     if (++ticks % 7 == 0 && engine.isOpen())
     {

@@ -37,6 +37,7 @@ public:
         double sampleRate = 48000;
         int bufferSize = 128;
         int channel = -1;              // -1: the louder of inputs 1 and 2, else this input only
+        int outChannel = -1;           // -1: outputs 1 and 2, -2: every output, else this output and the next
     };
     /** Opens the devices. Returns an error, or nothing. */
     juce::String open (const Config& c);
@@ -44,12 +45,12 @@ public:
     /** Everything the audio settings dialog shows: drivers, devices, the open device's options. */
     struct Setup
     {
-        juce::StringArray types, inputs, outputs, inputChannels;
+        juce::StringArray types, inputs, outputs, inputChannels, outputChannels;
         juce::String type, input, output;
         juce::Array<double> sampleRates;
         juce::Array<int> bufferSizes;
         double sampleRate = 0;
-        int bufferSize = 0, channel = -1;
+        int bufferSize = 0, channel = -1, outChannel = -1;
         bool hasControlPanel = false;
         bool separate = true;          // inputs and outputs are chosen apart (not so with ASIO)
         double cpu = 0;                // share of each buffer's time the processing takes, 0..1
@@ -62,6 +63,8 @@ public:
     Timing takeTiming();
     /** Dropouts the driver counted since the device opened (-1: unknown). */
     int xrunCount() const;
+    /** Inputs and outputs the device has switched on. */
+    juce::String activeChannels() const;
     /** Closes and reopens the device as it was. */
     void reopen();
     /** The driver's own settings window (ASIO). */
@@ -145,7 +148,7 @@ private:
     std::atomic<float> inGain { 1 }, gateMarginDb { 10 };
     std::atomic<bool> gateOn { true };
     float power[2] {}, ms = 0, floorDb = std::numeric_limits<float>::quiet_NaN(), det = 0, g = 1;
-    int sel = 0, hold = 0, numInputs = 0, openChannel = -1;
+    int sel = 0, hold = 0, numInputs = 0, openChannel = -1, openOutChannel = -1;
     bool open_ = true;
     std::atomic<int> repSel { 0 }, repChannels { 0 };
     std::atomic<float> repDb0 { -120 }, repDb1 { -120 }, repFloor { 0 };

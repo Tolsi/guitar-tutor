@@ -123,7 +123,10 @@ juce::String AudioEngine::open (const Config& c)
     setChannelMode (c.channel >= 0 ? 0 : -1);
     setup.useDefaultOutputChannels = false;
     setup.outputChannels.clear();
-    setup.outputChannels.setRange (0, 2, true);
+    // Every output gets the same sound: 1 and 2, a chosen pair, or all of them (the driver drops the bits past its last).
+    if (c.outChannel == -2) setup.outputChannels.setRange (0, 512, true);
+    else setup.outputChannels.setRange (std::max (0, c.outChannel), 2, true);
+    openOutChannel = c.outChannel;
     auto err = deviceManager.setAudioDeviceSetup (setup, true);
     if (err.isNotEmpty())
     {
@@ -154,9 +157,11 @@ AudioEngine::Setup AudioEngine::setup()
     s.input = cur.inputDeviceName;
     s.output = cur.outputDeviceName;
     s.channel = openChannel;
+    s.outChannel = openOutChannel;
     if (auto* d = deviceManager.getCurrentAudioDevice())
     {
         s.inputChannels = d->getInputChannelNames();
+        s.outputChannels = d->getOutputChannelNames();
         s.sampleRates = d->getAvailableSampleRates();
         s.bufferSizes = d->getAvailableBufferSizes();
         s.sampleRate = d->getCurrentSampleRate();
@@ -597,6 +602,19 @@ int AudioEngine::xrunCount() const
 {
     auto* d = deviceManager.getCurrentAudioDevice();
     return d ? d->getXRunCount() : -1;
+}
+
+juce::String AudioEngine::activeChannels() const
+{
+    auto* d = deviceManager.getCurrentAudioDevice();
+    if (! d) return {};
+    const auto list = [] (const juce::BigInteger& b)
+    {
+        juce::StringArray s;
+        for (int i = b.findNextSetBit (0); i >= 0; i = b.findNextSetBit (i + 1)) s.add (juce::String (i + 1));
+        return s.size() > 6 ? s[0] + ".." + s[s.size() - 1] + " (" + juce::String (s.size()) + ")" : s.joinIntoString (",");
+    };
+    return "in " + list (d->getActiveInputChannels()) + " out " + list (d->getActiveOutputChannels());
 }
 
 void AudioEngine::reopen()

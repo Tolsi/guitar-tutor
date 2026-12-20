@@ -80,8 +80,10 @@ export interface NativeConfig {
   rate: number;
   buffer: number;
   channel: number;
+  /** Outputs the sound goes to: -1 outputs 1 and 2, -2 all of them, else this one and the next. */
+  outChannel: number;
 }
-export const NATIVE_DEFAULTS: NativeConfig = { type: "", input: "", output: "", rate: 48000, buffer: 128, channel: -1 };
+export const NATIVE_DEFAULTS: NativeConfig = { type: "", input: "", output: "", rate: 48000, buffer: 128, channel: -1, outChannel: -1 };
 
 export interface NativeSetup {
   types: string[];
@@ -92,6 +94,8 @@ export interface NativeSetup {
   output: string;
   inputChannels: string[];
   channel: number;
+  outputChannels: string[];
+  outChannel: number;
   sampleRates: number[];
   bufferSizes: number[];
   sampleRate: number;
@@ -232,7 +236,7 @@ class NativeAudio {
   }
 
   async open(c: NativeConfig) {
-    const r = await call<NativeOpen>("audioOpen", { type: c.type, input: c.input, output: c.output, sampleRate: c.rate, bufferSize: c.buffer, channel: c.channel });
+    const r = await call<NativeOpen>("audioOpen", { type: c.type, input: c.input, output: c.output, sampleRate: c.rate, bufferSize: c.buffer, channel: c.channel, outChannel: c.outChannel ?? -1 });
     if (r.ok) {
       setClock(r.now);
       this.inLatency = r.inLatency;
