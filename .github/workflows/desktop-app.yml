@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [native/**, src/**, index.html, .github/workflows/desktop-app.yml]
+    paths: [native/**, src/**, index.html, package.json, vite.config.ts, .github/workflows/desktop-app.yml]
 
 jobs:
   build:
@@ -17,6 +17,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the version counts the commits
+
+      - name: Version
+        shell: bash
+        run: echo "GT_VERSION=$(node -p "require('./package.json').version.split('.').slice(0,2).join('.')").$(git rev-list --count HEAD)" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -167,5 +173,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GuitarTutor-${{ runner.os }}
+          name: GuitarTutor-${{ runner.os }}-${{ env.GT_VERSION }}
           path: out/

@@ -596,6 +596,9 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* inputs, 
     if (gap > 1.5 * budget) ++tLate;
     tBudget = budget;
     ++tCalls;
+    tSamples += n;
+    if (n < tMinN.load()) tMinN = n;
+    if (n > tMaxN.load()) tMaxN = n;
 }
 
 int AudioEngine::xrunCount() const
@@ -632,5 +635,11 @@ AudioEngine::Timing AudioEngine::takeTiming()
     t.over = tOver.exchange (0);
     t.late = tLate.exchange (0);
     t.calls = tCalls.exchange (0);
+    t.samples = tSamples.exchange (0);
+    t.minN = tMinN.exchange (1 << 30);
+    t.maxN = tMaxN.exchange (0);
+    const auto now = juce::Time::getHighResolutionTicks();
+    const auto since = tSince.exchange (now);
+    t.seconds = since ? juce::Time::highResolutionTicksToSeconds (now - since) : 0;
     return t;
 }

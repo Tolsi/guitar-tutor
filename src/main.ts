@@ -3,6 +3,7 @@ import { setStrumVisible } from "./strum/strum";
 import { setLegatoVisible } from "./legato/legato";
 import { setWaveVisible } from "./wave/wave";
 import { initMenubars } from "./menu";
+import { initAbout } from "./about";
 
 const TABS = ["strum", "legato", "wave"] as const;
 type Tab = (typeof TABS)[number];
@@ -20,5 +21,6 @@ function show() {
 }
 
 initMenubars();
+initAbout();
 window.addEventListener("hashchange", show);
 show();

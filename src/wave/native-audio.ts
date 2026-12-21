@@ -254,6 +254,16 @@ class NativeAudio {
     return call<NativeSetup>("audioSetup");
   }
 
+  /** Opens a link in the person's browser. */
+  openUrl(url: string) {
+    return call<boolean>("openUrl", url);
+  }
+
+  /** The desktop app's own version and what it runs on. */
+  info() {
+    return call<{ version: string; commit: string; juce: string; os: string }>("appInfo");
+  }
+
   /** The driver's own settings window (ASIO); true if it changed something. */
   panel() {
     return call<boolean>("audioPanel");

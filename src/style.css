@@ -580,6 +580,11 @@ kbd {
 .settings input[type="range"] { width: 100%; }
 .st-row { display: flex; flex-wrap: wrap; gap: 12px 24px; }
 .st-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.ab-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 4px 0 8px; font-size: 0.9rem; }
+.ab-list > div { display: contents; }
+.ab-list dt { color: var(--muted); }
+.ab-list dd { margin: 0; overflow-wrap: anywhere; }
+.ab-list a { color: var(--accent); }
 
 /* ---------- file drop ---------- */
 .drop-hint { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; pointer-events: none; border: 4px dashed var(--accent); background: color-mix(in srgb, var(--bg) 35%, transparent); }

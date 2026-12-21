@@ -281,6 +281,12 @@
             <button role="menuitem" id="mt-open">Метроном…<kbd>M</kbd></button>
           </div>
         </div>
+        <div class="menu">
+          <button class="menu-top" role="menuitem" aria-haspopup="true" aria-expanded="false">Справка</button>
+          <div class="menu-pop" role="menu">
+            <button role="menuitem" id="ab-open">О программе…</button>
+          </div>
+        </div>
  <input id="ed-file" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" multiple hidden />
       </nav>
       <dialog id="metronome" class="settings mt" aria-labelledby="mt-title">
@@ -316,6 +322,20 @@
           </div>
           <button id="mt-play" type="button" class="btn">Старт</button>
         </div>
+      </dialog>
+      <dialog id="about" class="settings about" aria-labelledby="ab-title">
+        <form method="dialog">
+          <h2 id="ab-title">Гитарный тренер</h2>
+          <p class="note">Тренажёр техники: бой правой рукой, легато, palm mute и ритм под метроном.</p>
+          <dl class="ab-list">
+            <dt>Версия</dt><dd class="mono" id="ab-version"></dd>
+            <dt>Сборка</dt><dd class="mono"><a id="ab-commit" target="_blank" rel="noopener"></a> · <span id="ab-date"></span></dd>
+            <div id="ab-native-row" hidden><dt>Приложение</dt><dd class="mono" id="ab-native"></dd></div>
+            <dt>Сайт</dt><dd><a href="https://tol.si/guitar-tutor/" target="_blank" rel="noopener">tol.si/guitar-tutor</a></dd>
+            <dt>Исходники</dt><dd><a href="https://github.com/Tolsi/guitar-tutor" target="_blank" rel="noopener">github.com/Tolsi/guitar-tutor</a></dd>
+          </dl>
+          <div class="st-actions"><button class="btn" value="ok">Готово</button></div>
+        </form>
       </dialog>
       <dialog id="tuner" class="settings" aria-labelledby="tn-title">
         <form method="dialog">

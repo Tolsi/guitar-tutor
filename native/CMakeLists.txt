@@ -8,7 +8,24 @@
 # JUCE and NeuralAmpModelerCore are expected in native/deps (see native/README.md).
 
 cmake_minimum_required(VERSION 3.22)
-project(GuitarTutor VERSION 0.1.0 LANGUAGES C CXX)
+
+# The version: major.minor of package.json and the number of commits (as the web build counts it, vite.config.ts).
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/../package.json GT_PACKAGE)
+string(JSON GT_BASE GET "${GT_PACKAGE}" version)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+" GT_BASE "${GT_BASE}")
+execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                OUTPUT_VARIABLE GT_BUILD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                OUTPUT_VARIABLE GT_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT GT_BUILD)
+    set(GT_BUILD 0)
+endif()
+project(GuitarTutor VERSION ${GT_BASE}.${GT_BUILD} LANGUAGES C CXX)
+message(STATUS "Guitar Tutor ${PROJECT_VERSION} (${GT_COMMIT})")
+# A new commit configures again, so a local build does not keep the old number.
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/../.git/logs/HEAD)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../.git/logs/HEAD)
+endif()
 if(APPLE)
     enable_language(OBJC OBJCXX)
 endif()
@@ -57,6 +74,7 @@ target_compile_definitions(GuitarTutor PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:GuitarTutor,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:GuitarTutor,JUCE_VERSION>"
     GT_DIST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../dist"
+    GT_COMMIT="${GT_COMMIT}"
     NAM_SAMPLE_FLOAT
     NAM_ENABLE_A2_FAST)
 

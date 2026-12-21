@@ -182,6 +182,18 @@ juce::WebBrowserComponent::Options MainComponent::options()
             engine.addTones (tones);
             done ({});
         })
+        // Links to other sites open in the person's browser, not in the app's window.
+        .withNativeFunction ("openUrl", [arg] (Args a, Completion done)
+        {
+            const auto url = arg (a, 0).toString();
+            done (url.startsWithIgnoreCase ("https://") && juce::URL (url).launchInDefaultBrowser());
+        })
+        .withNativeFunction ("appInfo", [] (Args, Completion done)
+        {
+            done (obj ({ { "version", juce::String (JUCE_APPLICATION_VERSION_STRING) }, { "commit", juce::String (GT_COMMIT) },
+                         { "juce", juce::SystemStats::getJUCEVersion().fromLastOccurrenceOf ("v", false, false) },
+                         { "os", juce::SystemStats::getOperatingSystemName() } }));
+        })
         .withNativeFunction ("devScript", [] (Args, Completion done)
         {
             const auto path = juce::SystemStats::getEnvironmentVariable ("GT_DEV_SCRIPT", {});
@@ -279,8 +291,8 @@ void MainComponent::timerCallback()
         static const auto log = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("Library/Logs/GuitarTutor-audio.log");
         if (log.getSize() > 20 * 1024 * 1024) log.deleteFile();
         log.appendText (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M:%S")
-                        + juce::String::formatted (" buf %d rate %.0f budget %.2fms calls %lld | max %.3fms over80%% %d | maxgap %.2fms late %d | cpu %.0f%% xruns %d | ",
-                                                   s.bufferSize, s.sampleRate, t.budgetMs, (long long) t.calls, t.maxMs, t.over, t.maxGapMs, t.late, s.cpu * 100, s.xruns)
+                        + juce::String::formatted (" buf %d rate %.0f budget %.2fms calls %lld n %lld-%lld %.0f/s | max %.3fms over80%% %d | maxgap %.2fms late %d | cpu %.0f%% xruns %d | ",
+                                                   s.bufferSize, s.sampleRate, t.budgetMs, (long long) t.calls, (long long) (t.calls ? t.minN : 0), (long long) t.maxN, t.seconds > 0 ? t.samples / t.seconds : 0.0, t.maxMs, t.over, t.maxGapMs, t.late, s.cpu * 100, s.xruns)
                         + engine.deviceName() + " | " + engine.activeChannels() + "\n");
     }
     if (++ticks % 7 == 0 && engine.isOpen())
